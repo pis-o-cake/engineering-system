@@ -27,6 +27,8 @@ context-budget:
   project-route-max-lines: 12
   skill-description-max-characters: 240
   skill-instructions-max-lines: 150
+  # 모델이 스스로 고르는 skill은 매 턴 목록 비용을 낸다. 모든 skill은 사용자가 /engsys:<name>으로 부른다.
+  model-invocable-skills-max: 0
   default-loaded-policy: none
   session-start-context-max-lines: 2
 

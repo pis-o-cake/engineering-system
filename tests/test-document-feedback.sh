@@ -106,6 +106,29 @@ hook "$project/docs/runbooks/deploy.md"
 hook "$project/app.py"
 [ ! -s "$temporary/err" ]
 
+# 프로젝트 밖 문서는 이 계약의 대상이 아니다.
+printf '# 밖\n' >"$temporary/outside.md"
+hook "$temporary/outside.md"
+[ ! -s "$temporary/err" ]
+
+# 검사기가 돌지 못하면(잠긴 revision 준비 실패 등) 계약 위반이라며 Claude를 막지 않는다.
+broken="$temporary/broken-plugin"
+mkdir -p "$broken/bin"
+printf '%s\n' '#!/bin/sh' \
+  "printf '%s\n' 'engsys: locked revision 0000000 could not be prepared' >&2" 'exit 1' \
+  >"$broken/bin/engsys"
+status=0
+printf '{"tool_name":"Write","cwd":"%s","tool_input":{"file_path":"%s"}}' \
+  "$project" "$project/docs/runbooks/deploy.md" \
+  | CLAUDE_PLUGIN_ROOT="$broken" CLAUDE_PROJECT_DIR="$project" \
+    sh "$system_root/packages/docs-gov/claude-code/hooks/check-document-structure.sh" \
+    >"$temporary/out" 2>"$temporary/err" || status=$?
+if [ "$status" = 2 ]; then
+  printf 'PostToolUse hook blocked Claude although the document check did not run\n' >&2
+  exit 1
+fi
+grep -Fq 'did not run' "$temporary/err"
+
 # 배정 선언이 없는 프로젝트에서는 hook 이 조용히 끝난다.
 bare="$temporary/bare"
 mkdir -p "$bare/docs"

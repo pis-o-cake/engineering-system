@@ -39,3 +39,13 @@ if python3 "$system_copy/tools/generate-catalog.py" --check >/dev/null 2>&1; the
   printf '%s\n' 'generated catalog check accepted a stale document' >&2
   exit 1
 fi
+
+# skill 하나가 모델 자동 호출로 돌아가면 context budget 위반이다.
+(cd "$system_root" && tar --exclude=.git -cf - .) | (cd "$system_copy" && tar -xf -)
+skill_copy="$system_copy/packages/vcs-gov/claude-code/skills/write-commit/SKILL.md"
+grep -v '^disable-model-invocation:' "$skill_copy" >"$skill_copy.next"
+mv "$skill_copy.next" "$skill_copy"
+if python3 "$system_copy/tools/check-consistency.py" >/dev/null 2>&1; then
+  printf '%s\n' 'consistency check accepted a model-invocable skill' >&2
+  exit 1
+fi

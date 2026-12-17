@@ -171,6 +171,8 @@ def _check_skills(packages, budget):
     errors = []
     description_limit = budget["skill-description-max-characters"]
     body_limit = budget["skill-instructions-max-lines"]
+    invocable_limit = budget["model-invocable-skills-max"]
+    invocable = []
     for name, entry in packages.items():
         for skill in _declared_skills(entry):
             directory = os.path.join(SYSTEM_ROOT, entry["path"], skill)
@@ -201,6 +203,14 @@ def _check_skills(packages, budget):
                     "%s/%s: instructions are %d lines, over the %d limit"
                     % (name, skill, len(body), body_limit)
                 )
+            if frontmatter.get("disable-model-invocation") is not True:
+                invocable.append("%s/%s" % (name, expected_name))
+    if len(invocable) > invocable_limit:
+        errors.append(
+            "%d skills are model-invocable, over the %d limit; add "
+            "'disable-model-invocation: true' to the frontmatter of: %s"
+            % (len(invocable), invocable_limit, ", ".join(invocable))
+        )
     return errors
 
 

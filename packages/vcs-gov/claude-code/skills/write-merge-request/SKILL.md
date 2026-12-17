@@ -1,6 +1,7 @@
 ---
 name: write-merge-request
 description: Write a merge request or pull request body for the reviewer who decides whether to approve it. Use when opening or updating an MR or PR in a project that declares a vcs block.
+disable-model-invocation: true
 ---
 
 # Write a merge request body
