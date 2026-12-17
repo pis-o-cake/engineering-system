@@ -1,6 +1,7 @@
 ---
 name: track-unresolved
 description: Search, register and update the unresolved-item tracker for work this change does not close. Use at session start, when something cannot be closed now, while writing a merge request, and when finishing work.
+disable-model-invocation: true
 ---
 
 # Track an unresolved item

@@ -1,6 +1,7 @@
 ---
 name: review-document
 description: Edit and review one authored project document for its intended readers before reporting documentation work complete. Use for reports, architecture, guides, and runbooks; exclude generated outputs.
+disable-model-invocation: true
 ---
 
 # Review a document

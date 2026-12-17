@@ -1,6 +1,7 @@
 ---
 name: write-commit
 description: Write a commit message against this project's declared commit contract. Use before creating any commit in a project whose contract declares a vcs block.
+disable-model-invocation: true
 ---
 
 # Write a commit message

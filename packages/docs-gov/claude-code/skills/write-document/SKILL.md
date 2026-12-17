@@ -1,6 +1,7 @@
 ---
 name: write-document
 description: Choose a document type and read its contract before creating or restructuring a project document: ADR, design, scope, plan, brief, meeting record, verification spec or result, experiment or review report, runbook, UI guideline, or README.
+disable-model-invocation: true
 ---
 
 # Choose the type before writing
