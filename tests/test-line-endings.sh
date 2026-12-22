@@ -2,6 +2,7 @@
 
 # CRLF 로 받은 계약은 같은 계약으로 읽는다. CRLF 로 받은 hook 은 sh 가 실행하지 못하므로 막는다.
 set -eu
+export ENGSYS_USE_CHECKOUT=1
 system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 temporary=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$temporary"' 0

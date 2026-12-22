@@ -2,6 +2,7 @@
 
 # 채택은 단계마다 무엇이 바뀌는지 보여 주고 동의를 받는다. 확인 없이 쓰지 않는다.
 set -eu
+export ENGSYS_USE_CHECKOUT=1
 system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 temporary=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$temporary"' 0
