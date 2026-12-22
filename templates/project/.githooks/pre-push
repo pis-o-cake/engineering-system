@@ -1,8 +1,12 @@
 #!/bin/sh
 
-# Engineering System push check. Git gives the refs on stdin and engsys checks every commit it is
-# about to send, at the revision this project locked. Add project checks above the last line.
+# Engineering System push check. engsys judges the names of the branches this push writes and the
+# commit at the end of each, at the revision this project locked.
 set -eu
+
+# Git 이 주는 ref 목록은 한 번만 읽을 수 있다. 먼저 담아 두지 않으면 아래에 더한 검사가 읽어 버려
+# engsys 가 볼 commit 이 없어진다.
+refs=$(cat)
 
 # 검사기를 실행하지 못하면 검사하지 않은 push 를 통과시키지 않는다.
 if ! command -v engsys >/dev/null 2>&1; then
@@ -10,4 +14,6 @@ if ! command -v engsys >/dev/null 2>&1; then
   printf 'pre-push: clone github.com/pis-o-cake/engineering-system and run ./install.sh in it\n' >&2
   exit 1
 fi
-exec engsys verify --push --project "$(git rev-parse --show-toplevel)"
+
+# Add project checks here. One that reads the refs gets them the same way as the line below.
+printf '%s\n' "$refs" | engsys verify --push --project "$(git rev-parse --show-toplevel)"

@@ -72,6 +72,15 @@ assert cli('verify').returncode == 0
 assert (root / 'first-marker').read_text(encoding='utf-8') == 'checked'
 assert (root / 'second-marker').read_text(encoding='utf-8') == 'quoted'
 
+# 앞의 명령이 입력을 읽어도 뒤의 명령은 돈다. 목록을 입력으로 넘기면 나머지가 조용히 사라진다.
+write("""  generated:
+    - output: 'docs/first.md'
+      command: 'cat >/dev/null'
+    - output: 'docs/second.md'
+      command: 'false'
+""")
+assert cli('verify').returncode != 0, 'a command that reads stdin hid the next one'
+
 # Indentless YAML sequences must have the same record semantics.
 write("  generated:\n  - command: 'true'\n    output: 'docs/generated.md'\n")
 assert cli('verify').returncode == 0

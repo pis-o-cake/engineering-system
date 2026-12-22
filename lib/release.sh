@@ -71,7 +71,8 @@ locked_release() {
   git -C "$system_root" cat-file -e "$revision^{commit}" 2>/dev/null \
     || die "locked revision is unavailable from origin: $revision"
   mkdir -p "$(cache_root)/releases"
-  git -C "$system_root" worktree add --quiet --detach "$cache_dir" "$revision" \
+  # cache 를 지워도 Git 은 그 자리를 등록해 둔다. --force 는 없어진 자리를 다시 쓰게 한다.
+  git -C "$system_root" worktree add --quiet --force --detach "$cache_dir" "$revision" \
     || die "could not prepare cached revision: $revision"
   printf '%s\n' "$cache_dir"
 }
@@ -102,6 +103,7 @@ exec_locked_revision() {
   locked_project=$(CDPATH= cd -- "$locked_project" && pwd -P)
   [ "$locked_project" != "$system_root" ] || return 0
   [ -f "$locked_project/.engsys/lock.yaml" ] || return 0
+  require_unix_line_endings "$locked_project/.engsys/lock.yaml"
   locked_revision=$(lock_revision "$locked_project/.engsys/lock.yaml")
   [ -n "$locked_revision" ] || return 0
 

@@ -41,14 +41,15 @@ cd /내/프로젝트
 engsys setup
 ```
 
-- 감지: 검증 명령, 소스 경로, branch. 작성할 계약 전문을 먼저 표시
+- 감지: 검증 명령, 소스 경로, branch, 커밋 메시지의 언어. 작성할 계약 전문을 먼저 표시
+- 등록 후 멈추는 `.git/hooks`의 기존 hook도 미리 표시
 - 변경마다 질문, 마지막에 `engsys doctor` 실행. 질문 생략: `--yes`
 - 중단 시: 멈춘 단계, 다음 명령, 전체 출력 파일 표시. 롤백 없음 → 원인 수정 후 재실행
 
 ### 3. 생성 파일 commit
 
 ```sh
-git add .engsys .githooks .claude
+git add .engsys .githooks .claude .gitattributes
 git commit -m "build(engsys): Engineering System 계약 추가"
 ```
 
@@ -69,7 +70,7 @@ cd /내/프로젝트 && engsys setup
 |---|---|
 | `engsys check` | 프로젝트의 명령 실행 없이 계약에 선언된 것 전부 판정 |
 | `engsys verify` | `check` 후 프로젝트가 선언한 명령 실행 |
-| `engsys verify --push` | push할 commit마다 같은 검사. `pre-push` hook이 호출 |
+| `engsys verify --push` | push가 쓰는 branch의 이름과 각 branch 마지막 commit 검사. `pre-push` hook이 호출 |
 | `engsys doctor` | hook과 고정 revision의 동작 여부 보고. 변경 없음 |
 | `engsys upgrade` | 내 `engsys`로 프로젝트 판정. `--apply` 시 그 revision으로 고정 |
 | `engsys docs new` | 유형별 metadata·제목이 든 문서 생성 |
@@ -136,7 +137,7 @@ documentation:
 
 - 정본: [commit contract](packages/vcs-gov/commit-contract.yaml) — 헤더 형식, type 목록, 길이 제한, merge request 절. 프로젝트 몫은 위 예시의 값뿐
 - branch 이름: 표준 미보유 → 역할 선언 전에는 `engsys vcs base-branch` 응답 없음
-- merge request 본문: Git 밖에 있어 Git hook으로 검사 불가 → `gh`·`glab`의 생성·수정 직전에 Claude Code hook이 검사
+- merge request 본문: Git 밖에 있어 Git hook으로 검사 불가 → `gh pr`·`glab mr`의 생성·수정 직전에 Claude Code hook이 검사. 브라우저나 API로 연 요청은 검사 밖
 - 본문 전달: 앞선 명령이 써 둔 파일로만 가능
 
 ```sh
@@ -204,7 +205,7 @@ git clone --quiet https://github.com/pis-o-cake/engineering-system "$HOME/engine
 
 - 실행 환경: Git Bash 전용. PowerShell·CMD의 `The term 'engsys' is not recognized`는 셸 선택 오류
 - 첫 활성화: `sh install.sh`. 경로 형식: `/d/work/myapp`
-- CRLF로 checkout된 파일: `engsys`가 파일 이름 표시 → LF로 변환
+- 줄 끝: Git for Windows는 CRLF로 checkout할 수 있고, `sh`는 그런 hook을 실행하지 못함 → `setup`이 `.gitattributes`에 hook과 계약을 LF로 두는 설정 추가, 없으면 `engsys check` 실패
 
 ## 이 저장소 개발
 

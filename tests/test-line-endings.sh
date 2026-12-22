@@ -41,6 +41,35 @@ if check; then
   exit 1
 fi
 grep -Fq 'has CRLF line endings' "$temporary/err"
+# 잠긴 revision 을 찾는 단계가 먼저 읽는다. 그때도 없는 revision 이 아니라 줄바꿈을 말한다.
+if (unset ENGSYS_USE_CHECKOUT; "$system_root/bin/engsys" check --project "$project") \
+    >"$temporary/out" 2>"$temporary/err"; then
+  printf 'a lock with CRLF line endings must not be read\n' >&2
+  exit 1
+fi
+grep -Fq 'has CRLF line endings' "$temporary/err"
+tr -d '\r' <"$temporary/crlf" >"$project/.engsys/lock.yaml"
+
+# Windows 의 clone 은 .gitattributes 가 없으면 hook 을 CRLF 로 받는다. 여기서는 멀쩡하므로 check 가 말한다.
+mv "$project/.gitattributes" "$temporary/attributes"
+if check; then
+  printf 'check must refuse files that a Windows clone receives with CRLF\n' >&2
+  exit 1
+fi
+grep -Fq 'add to .gitattributes: .engsys/** text eol=lf' "$temporary/err"
+for attributes in '* text=auto eol=lf' '* -text'; do
+  printf '%s\n' "$attributes" >"$project/.gitattributes"
+  check || { printf 'check refused .gitattributes with %s\n' "$attributes" >&2; exit 1; }
+done
+cp "$temporary/attributes" "$project/.gitattributes"
+
+# init 이 쓴 설정대로 받은 clone 은 autocrlf 를 켠 곳에서도 LF 다.
+git -C "$project" add -A
+git -C "$project" -c user.email=t@t -c user.name=t commit -qm 'chore: 채택'
+git clone -q -c core.autocrlf=true "$project" "$temporary/clone"
+for file in .engsys/lock.yaml .claude/hooks/merge-request.sh; do
+  cmp "$project/$file" "$temporary/clone/$file"
+done
 
 # 저장소는 .gitattributes 로 LF 를 강제한다. Windows 의 core.autocrlf 와 무관해야 한다.
 grep -Fq 'text=auto eol=lf' "$system_root/.gitattributes"

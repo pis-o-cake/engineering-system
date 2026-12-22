@@ -62,7 +62,7 @@ same for another project while engsys is being changed.
 ```text
 engsys check
   → contract: known keys, blocks that were declared but not read, leftovers of earlier revisions
-  → files a clone needs: none of them is ignored by Git
+  → files a clone needs: Git neither ignores them nor gives them CRLF line endings
   → branch and tracker settings
   → the Claude Code hook, if the contract declares merge requests: it rejects a request it must reject
   → structure of every assigned document
@@ -74,8 +74,8 @@ engsys verify
   → every documentation.generated[].command
 
 engsys verify --push            called by the pre-push hook with Git's refs on stdin
-  → the branch name
-  → for each commit to be sent: the working tree must equal it, then engsys verify
+  → the name of every branch the push writes
+  → the last commit of each ref: the working tree must equal it, then engsys verify
 ```
 
 `commands.verify` and the generated document commands accept `-macos`, `-linux` and `-windows`
@@ -97,9 +97,9 @@ engsys upgrade [--apply]
 | Merge request title and body | Claude Code hook in `.claude/settings.json` | `engsys vcs merge-request-hook` |
 | Whether these hooks work | On demand | `engsys doctor` |
 
-A person can skip a Git hook, and a merge request opened in a browser passes no hook. A project
-that needs certainty runs `engsys verify` in its CI. This repository has no CI, so a pass here is a
-result from the developer's machine.
+A person can skip a Git hook, and a merge request opened in a browser or through the API passes no
+hook. A project that needs certainty runs `engsys verify` in its CI. This repository has no CI, so a
+pass here is a result from the developer's machine.
 
 `doctor` gives the commit hook and the Claude Code hook an input they must reject. It reports a hook
 that lets the input through as a failure, even when the settings declare it. `check` tests the Claude

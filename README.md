@@ -40,16 +40,17 @@ cd /my/project
 engsys setup
 ```
 
-`setup` detects the verify command, the source paths and the branches, and shows the contract it
-would write. It asks before every change and ends with `engsys doctor`. `--yes` accepts every step.
+`setup` detects the verify command, the source paths, the branches and the language of the commit
+messages, and shows the contract it would write. It also names the hooks in `.git/hooks` that would
+stop running. It asks before every change and ends with `engsys doctor`. `--yes` accepts every step.
 If it stops, it names the step, the next command and a file with the full output. Nothing is rolled
 back, so fix the cause and run it again.
 
 ### 3. Commit the files
 
 ```sh
-git add .engsys .githooks .claude
-git commit -m "build(engsys): Engineering System 계약 추가"
+git add .engsys .githooks .claude .gitattributes
+git commit -m "build(engsys): Adopt Engineering System"
 ```
 
 ### What each teammate does
@@ -72,7 +73,7 @@ hook an input they must reject, and names the command that fixes each problem it
 |---|---|
 | `engsys check` | Judges everything the contract declares, without running the project's own commands |
 | `engsys verify` | Runs `check`, then the commands the project declares |
-| `engsys verify --push` | Does the same for each commit a push sends; the `pre-push` hook calls it |
+| `engsys verify --push` | Checks the names of the branches a push writes and verifies the last commit of each; the `pre-push` hook calls it |
 | `engsys doctor` | Reports whether the hooks and the locked revision work, and changes nothing |
 | `engsys upgrade` | Judges the project with your `engsys`; `--apply` then locks that revision |
 | `engsys docs new` | Creates a document with the metadata and headings of its type |
@@ -145,8 +146,8 @@ standard holds no branch names, so `engsys vcs base-branch` gives no answer unti
 declares its roles.
 
 A merge request body never enters Git, so no Git hook can check it. Claude Code runs the check before
-`gh` or `glab` opens or edits a request. The check reads the body from a file, which an earlier
-command must have written.
+`gh pr` or `glab mr` opens or edits a request. The check reads the body from a file, which an earlier
+command must have written. A request opened in a browser or through the API is not checked.
 
 ```sh
 engsys vcs check-merge-request pr-body.md --title 'fix(api): Reject expired tokens'
@@ -218,8 +219,11 @@ git clone --quiet https://github.com/pis-o-cake/engineering-system "$HOME/engine
 
 `engsys` runs only in Git Bash. PowerShell and CMD answer `The term 'engsys' is not recognized`, which
 means the wrong shell is open. The first activation is `sh install.sh`, and paths are written as
-`/d/work/myapp`. If a file was checked out with CRLF line endings, `engsys` names it; convert it to
-LF.
+`/d/work/myapp`.
+
+Git for Windows can check files out with CRLF line endings, and `sh` cannot run such a hook. `setup`
+therefore adds lines to `.gitattributes` that keep the hooks and the contract in LF, and
+`engsys check` fails without them.
 
 ## Working on this repository
 

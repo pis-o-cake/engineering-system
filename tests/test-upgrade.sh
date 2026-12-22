@@ -49,4 +49,14 @@ if grep -Eq '^(profile|packages):' "$lock"; then fail 'the old lock fields survi
 [ ! -e "$project/native-ran" ] || fail 'upgrade ran a project command'
 "$system_root/bin/engsys" check --project "$project" >/dev/null
 
+# lock 이 없어진 프로젝트도 같은 명령으로 되살린다. init 은 계약이 이미 있으면 쓰지 않는다.
+rm "$lock"
+if "$system_root/bin/engsys" check --project "$project" >"$temporary/out" 2>&1; then
+  fail 'check accepted a project without a lock'
+fi
+grep -Fq 'run: engsys upgrade --apply' "$temporary/out" || fail 'check did not name the command that writes the lock'
+upgrade --apply || fail 'upgrade did not write the missing lock'
+grep -Fq "none -> $current" "$temporary/out" || fail 'upgrade did not say that nothing was locked'
+"$system_root/bin/engsys" check --project "$project" >/dev/null
+
 printf 'ok upgrade writes the lock only after the new revision accepts the project\n'

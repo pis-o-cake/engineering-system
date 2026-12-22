@@ -9,6 +9,7 @@ register_hooks_path() {
   hooks_dir=$1
   current_hooks_path=$(git -C "$hooks_dir" config --get core.hooksPath 2>/dev/null || true)
   if [ -z "$current_hooks_path" ]; then
+    replaced_hooks "$hooks_dir"
     git -C "$hooks_dir" config core.hooksPath .githooks
     printf 'registered core.hooksPath .githooks\n'
   elif [ "$current_hooks_path" = .githooks ]; then
@@ -18,6 +19,17 @@ register_hooks_path() {
       "$current_hooks_path"
   fi
 }
+
+# core.hooksPath 를 세우면 Git 은 .git/hooks 를 더 이상 보지 않는다. 거기서 돌던 검사가 말없이 사라진다.
+replaced_hooks() (
+  cd "$1" || exit 1
+  [ -z "$(git config --get core.hooksPath 2>/dev/null)" ] || exit 0
+  for replaced_hook in "$(git rev-parse --git-path hooks)"/*; do
+    case "$replaced_hook" in *.sample) continue ;; esac
+    [ ! -x "$replaced_hook" ] || [ ! -f "$replaced_hook" ] \
+      || printf '%s stops running; move what it does to .githooks/\n' "$replaced_hook"
+  done
+)
 
 # 채택은 여러 단계이고 각 단계가 무엇을 바꾸는지 사람이 보고 넘어가야 한다. 다른 명령은
 # 비대화형으로 남기고, 이 명령만 단계마다 확인하고 실행한 뒤 다시 검사한다.
@@ -158,6 +170,7 @@ setup_body() {
     setup_ok "core.hooksPath = $hooks_path"
   else
     setup_note 'core.hooksPath 는 commit 되지 않으므로 clone 한 사람마다 등록한다'
+    replaced_hooks "$project_dir" | sed 's/^/    warn /'
     if setup_ask '없는 hook 파일을 쓰고 core.hooksPath 를 등록 (있는 파일은 그대로 둔다)'; then
       write_project_hook "$project_dir"
     else
@@ -192,7 +205,7 @@ setup_body() {
   grep -q '^  authoring:' "$project_dir/.engsys/project.yaml" 2>/dev/null \
     && setup_ok '문서 유형 배정이 선언돼 있다' \
     || setup_note '문서 유형 배정이 없다. 문서를 만들 때 documentation.authoring 에 경로를 배정한다'
-  setup_note '.engsys/, .githooks/, .claude/ 를 commit 한다. 그래야 팀원이 같은 계약을 받는다'
+  setup_note '.engsys/, .githooks/, .claude/, .gitattributes 를 commit 한다. 그래야 팀원이 같은 계약을 받는다'
   setup_note '팀원은 각자 install.sh 를 돌리고 이 프로젝트에서 engsys setup 을 실행한다'
   printf '\n%s\n' '상태는 언제든 engsys doctor 로 다시 본다.'
 }
@@ -228,24 +241,62 @@ commit_gate_works() {
   probe=$(mktemp)
   printf 'engsys doctor probe\n' >"$probe"
   probe_code=0
-  (
-    cd "$1" || exit 0
-    hook="$(git rev-parse --git-path hooks)/commit-msg"
-    [ ! -x "$hook" ] || "$hook" "$probe"
-  ) >/dev/null 2>&1 || probe_code=$?
+  probe_output=$(cd "$1" && hook=$(git rev-parse --git-path hooks/commit-msg) && [ -x "$hook" ] \
+    && "$hook" "$probe" 2>&1) || probe_code=$?
   rm -f "$probe"
-  [ "$probe_code" -ne 0 ]
+  [ "$probe_code" -ne 0 ] || return 1
+  # 프로젝트의 검사가 먼저 거절했으면 engsys 는 아직 답하지 않았다. 그때는 부르기라도 하는지 본다.
+  case "$probe_output" in *commit-contract.yaml*) return 0 ;; esac
+  hook_calls_engsys "$1" commit-msg
 }
 
-push_gate_registered() (
+hook_calls_engsys() (
   cd "$1" || exit 1
-  hook="$(git rev-parse --git-path hooks)/pre-push"
-  [ -x "$hook" ] && grep -q engsys "$hook"
+  hook=$(git rev-parse --git-path "hooks/$2")
+  [ -x "$hook" ] || exit 1
+  # husky 는 Git 이 부르는 _/pre-push 를 만들고, 그 파일이 한 단계 위의 pre-push 를 부른다.
+  case "$hook" in */_/*) hook="${hook%/_/*}/$2" ;; esac
+  grep -v '^[[:space:]]*#' "$hook" | grep -q engsys
 )
 
+# hook 이 막지 못하는 이유마다 고칠 곳이 다르다. setup 은 이미 있는 파일을 고치지 않는다.
+hook_fix() (
+  cd "$1" || exit 1
+  hook=$(git rev-parse --git-path "hooks/$2")
+  if [ -z "$(git config --get core.hooksPath 2>/dev/null)" ] \
+      || { [ ! -e "$hook" ] && [ "$(git config --get core.hooksPath)" = .githooks ]; }; then
+    printf 'run: engsys setup --project %s' "$1"
+  elif [ ! -e "$hook" ]; then
+    printf 'create %s that runs: %s' "$hook" "$3"
+  elif [ ! -x "$hook" ]; then
+    printf 'Git skips a hook that is not executable: chmod +x %s, and commit the change' "$hook"
+  else
+    printf 'let %s run: %s' "$hook" "$3"
+  fi
+)
+
+# 설정에서 merge request 검사를 부르는 명령을 꺼낸다. 한 줄에 다른 key 가 이어져도 문자열의 끝을 지킨다.
+session_gate_command() {
+  awk '
+    { text = text $0 "\n" }
+    END {
+      while (match(text, /"command"[ \t\n]*:[ \t\n]*"/)) {
+        text = substr(text, RSTART + RLENGTH)
+        command = ""
+        while (text != "" && (character = substr(text, 1, 1)) != "\"") {
+          if (character == "\\") { text = substr(text, 2); character = substr(text, 1, 1) }
+          command = command character
+          text = substr(text, 2)
+        }
+        if (command ~ /merge-request/) { print command; exit }
+      }
+    }
+  ' "$1"
+}
+
 session_gate_works() {
-  gate=$(sed -n 's/.*"command":[[:space:]]*"\(.*merge-request.*\)".*/\1/p' "$1/.claude/settings.json" 2>/dev/null \
-    | sed -n '1p' | sed 's/\\"/"/g')
+  [ -f "$1/.claude/settings.json" ] || return 1
+  gate=$(session_gate_command "$1/.claude/settings.json")
   [ -n "$gate" ] || return 1
   # hook 은 PATH 에서 engsys 를 찾는다. CI 처럼 PATH 에 두지 않고 부른 경우에도 지금 도는 것으로 본다.
   printf '{"cwd":"%s","tool_input":{"command":"gh pr create --body probe"}}' "$1" \
@@ -302,21 +353,22 @@ doctor() {
   fi
 
   contract="$project_dir/.engsys/project.yaml"
-  hooks_fix="run: engsys setup --project $project_dir"
   if ! grep -q '^  commit:' "$contract"; then
     doctor_report warn 'the contract declares no vcs.commit, so commit messages are not checked'
   elif commit_gate_works "$project_dir"; then
     doctor_report ok 'the commit hook rejects a message that breaks the contract'
   else
-    doctor_report fail 'the commit hook let a message through that breaks the contract' "$hooks_fix"
+    doctor_report fail 'the commit hook let a message through that breaks the contract' \
+      "$(hook_fix "$project_dir" commit-msg 'engsys vcs check-message "$1"')"
   fi
-  if push_gate_registered "$project_dir"; then
+  if hook_calls_engsys "$project_dir" pre-push; then
     doctor_report ok 'the push hook runs engsys'
   else
-    doctor_report fail 'no push hook runs engsys' "$hooks_fix"
+    doctor_report fail 'no push hook runs engsys' \
+      "$(hook_fix "$project_dir" pre-push 'engsys verify --push, with the refs from its stdin')"
   fi
-  if ! grep -q '^vcs:' "$contract"; then
-    doctor_report warn 'the contract declares no vcs block, so merge requests are not checked'
+  if ! grep -q '^  merge-request:' "$contract"; then
+    doctor_report warn 'the contract declares no vcs.merge-request, so merge requests are not checked'
   elif session_gate_works "$project_dir"; then
     doctor_report ok 'the Claude Code hook rejects a merge request without a readable body'
   else

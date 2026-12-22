@@ -74,15 +74,65 @@ grep -Fq 'the Claude Code hook rejects a merge request without a readable body' 
 grep -Fq 'locked system revision is available' "$temporary/result"
 grep -Fq '0 problem(s) to fix' "$temporary/result"
 
-# 등록돼 있어도 아무것도 막지 않는 hook 은 없는 것과 같다.
-cp "$project/.githooks/commit-msg" "$temporary/commit-msg"
-printf '#!/bin/sh\nexit 0\n' >"$project/.githooks/commit-msg"
-expect_fail 'a commit hook that accepts everything' 'the commit hook let a message through'
-cp "$temporary/commit-msg" "$project/.githooks/commit-msg"
+# 등록돼 있어도 아무것도 막지 않는 hook 은 없는 것과 같다. 고치는 방법은 이유마다 다르다. setup 은 이미
+# 있는 파일을 고치지 않으므로 그때 setup 을 권하면 몇 번을 돌려도 그대로다.
+hook="$project/.githooks/commit-msg"
+cp "$hook" "$temporary/commit-msg"
+for body in 'exit 0' 'printf "own rule\n" >&2; exit 1'; do
+  printf '#!/bin/sh\n%s\n' "$body" >"$hook"
+  expect_fail "a commit hook that only runs: $body" 'the commit hook let a message through'
+  grep -Fq 'let .githooks/commit-msg run: engsys vcs check-message' "$temporary/result"
+done
+# 프로젝트의 검사가 먼저 거절해도 engsys 를 부르는 hook 은 고장이 아니다.
+awk 'NR == 2 { print "grep -q ticket \"$1\" || exit 1" } { print }' "$temporary/commit-msg" >"$hook"
+run
+cp "$temporary/commit-msg" "$hook"
+chmod -x "$hook"
+expect_fail 'a hook Git skips' 'chmod +x .githooks/commit-msg'
+chmod +x "$hook"
+
+cp "$project/.githooks/pre-push" "$temporary/pre-push"
+printf '#!/bin/sh\n# engsys\nexit 0\n' >"$project/.githooks/pre-push"
+expect_fail 'a push hook that only mentions engsys' 'let .githooks/pre-push run: engsys verify --push'
+cp "$temporary/pre-push" "$project/.githooks/pre-push"
+
+# 다른 도구가 hook 의 자리를 정했으면 그 자리를 본다.
+elsewhere="$temporary/hooks"
+mkdir "$elsewhere"
+git -C "$project" config core.hooksPath "$elsewhere"
+expect_fail 'an empty hooks directory' "create $elsewhere/pre-push that runs: engsys verify --push"
+cp "$temporary/commit-msg" "$temporary/pre-push" "$elsewhere/"
+run
+mkdir -p "$project/.husky/_"
+cp "$temporary/commit-msg" "$temporary/pre-push" "$project/.husky/"
+for name in commit-msg pre-push; do
+  printf '#!/bin/sh\nexec sh "$(dirname "$0")/../%s" "$@"\n' "$name" >"$project/.husky/_/$name"
+  chmod +x "$project/.husky/_/$name"
+done
+git -C "$project" config core.hooksPath .husky/_
+run
+git -C "$project" config core.hooksPath .githooks
+
+# 선언하지 않은 것은 검사하지 않는다. 등록된 hook 이 있다고 검사하는 것으로 보고하지 않는다.
+cp "$project/.engsys/project.yaml" "$temporary/contract"
+sed '/^  merge-request:/,$d' "$temporary/contract" >"$project/.engsys/project.yaml"
+run
+grep -Fq 'the contract declares no vcs.merge-request' "$temporary/result"
+cp "$temporary/contract" "$project/.engsys/project.yaml"
 
 cp "$project/.claude/settings.json" "$temporary/settings"
 printf '{ "enabledPlugins": { "engsys@engineering-system": true } }\n' >"$project/.claude/settings.json"
 expect_fail 'a declaration that runs nothing' 'no Claude Code hook checks merge requests'
+# 설정을 어떻게 줄바꿈했는지는 판정과 무관하다.
+python3 - "$temporary/settings" "$project/.claude/settings.json" <<'PY'
+import json, sys
+settings = json.load(open(sys.argv[1], encoding="utf-8"))
+settings["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] = 60
+settings["statusLine"] = {"type": "command", "command": "echo \"status\""}
+json.dump(settings, open(sys.argv[2], "w", encoding="utf-8"))
+PY
+run
+printf '{ "enabledPlugins": { "engsys@engineering-system": true } }\n' >"$project/.claude/settings.json"
 # doctor 는 부를 때만 본다. 등록이 사라진 것은 push 와 CI 가 부르는 check 에서도 드러나야 한다.
 if "$system_root/bin/engsys" check --project "$project" >"$temporary/result" 2>&1; then
   printf 'check accepted a project without the merge request hook\n' >&2; exit 1

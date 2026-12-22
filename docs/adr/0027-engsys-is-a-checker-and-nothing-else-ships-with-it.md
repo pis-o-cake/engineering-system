@@ -15,8 +15,8 @@ and the document review records are removed.
 
 - `engsys check` judges everything the contract declares without running the project's own commands:
   the contract itself, branch and tracker settings, document structure and the merge request hook.
-  `engsys verify` then runs those commands. `engsys verify --push` does both for each commit a push
-  sends.
+  `engsys verify` then runs those commands. `engsys verify --push` does both for the last commit of
+  every ref a push writes, and checks the names of the branches among them.
 - The merge request check is a hook in the project's own `.claude/settings.json`. It runs
   `.claude/hooks/merge-request.sh`, which passes the command to `engsys`.
 - The plugin, its marketplace declaration, every skill and `engsys claude` are removed.
@@ -27,8 +27,8 @@ and the document review records are removed.
   `engsys hooks` are removed, because no rule in them can become outdated.
 - `engsys doctor` gives the commit hook and the session hook an input they must reject. A hook that
   lets it through is a failure, whatever the settings say. `engsys check` tests the session hook the
-  same way, so a project that loses it cannot push. It also fails when Git ignores a file that a
-  clone needs.
+  same way, so a project that loses it cannot push. It also fails when a clone would not get a file
+  the checks need, or would get it with CRLF line endings, which `sh` cannot run.
 - A contract key that engsys does not read is an error, and so is a file that an earlier revision
   left in `.engsys/`.
 - This repository does not lock itself. Its hooks run the code in its own working tree.

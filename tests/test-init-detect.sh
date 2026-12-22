@@ -96,6 +96,39 @@ python3 "$system_root/tools/validate-contract.py" project "$contract" >/dev/null
 "$system_root/bin/engsys" docs check --project "$project" >"$temporary/result" 2>&1
 grep -Fq '0 assigned documents, 0 findings' "$temporary/result"
 
+# commit 의 말과 merge request 를 받을 branch 도 저장소에서 읽는다. 새 clone 에는 기본 branch 만 있고
+# 나머지는 origin 아래에 있다. 이름이 비슷한 branch 는 그 branch 가 아니다.
+declared() {
+  grep -Fxq "    $1" "$project/.engsys/project.yaml" || {
+    printf 'Expected %s\n' "$1" >&2; cat "$project/.engsys/project.yaml" >&2; exit 1
+  }
+}
+new_project korean-project
+printf 'check:\n\techo ok\n' >"$project/Makefile"
+git -C "$project" add -A
+git -C "$project" commit -qm 'chore: 기준선 추가'
+git -C "$project" branch -M main
+git -C "$project" branch develop
+git clone -q "$project" "$temporary/korean-clone"
+project="$temporary/korean-clone"
+init --detect
+declared "subject-language: 'ko'"
+declared "subject-ending: 'noun'"
+declared "target: 'develop'"
+"$system_root/bin/engsys" check --project "$project" >/dev/null
+
+new_project english-project
+printf 'check:\n\techo ok\n' >"$project/Makefile"
+git -C "$project" add -A
+git -C "$project" commit -qm 'chore: add the baseline'
+git -C "$project" branch -M main
+git -C "$project" branch develop-old
+init --detect
+declared "subject-language: 'en'"
+declared "subject-ending: 'imperative'"
+declared "target: 'main'"
+declared "model: 'single-main'"
+
 # --hooks 는 gate 를 쓰고 등록한다. 기존 파일과 설정은 건드리지 않는다.
 new_project hooked-project
 printf 'check:\n\techo ok\n' >"$project/Makefile"
@@ -128,14 +161,27 @@ hook = json.load(open(sys.argv[1], encoding="utf-8"))["hooks"]["PreToolUse"][0]
 assert hook["matcher"] == "Bash" and "merge-request.sh" in hook["hooks"][0]["command"], hook
 PY
 
-# 프로젝트가 이미 가진 설정은 덮지 않고 직접 넣으라고 알린다.
+# 프로젝트가 이미 가진 설정과 hook 은 덮지 않고 직접 넣으라고 알린다.
 new_project owned-settings-project
 printf 'check:\n\techo ok\n' >"$project/Makefile"
-mkdir -p "$project/.claude"
+mkdir -p "$project/.claude/hooks"
 printf '{ "hooks": {} }\n' >"$project/.claude/settings.json"
+printf '# owned\n' >"$project/.claude/hooks/merge-request.sh"
+printf '*.png binary' >"$project/.gitattributes"
 init --detect
 grep -Fq 'kept the existing .claude/settings.json' "$temporary/result"
 grep -Fq '"hooks": {}' "$project/.claude/settings.json"
+grep -Fq 'kept the existing .claude/hooks/merge-request.sh' "$temporary/result"
+grep -Fxq '# owned' "$project/.claude/hooks/merge-request.sh"
+
+# 줄 끝 설정은 있던 줄 뒤에 더한다. 이미 LF 로 받는 저장소에는 쓰지 않는다.
+[ "$(sed -n '1p' "$project/.gitattributes")" = '*.png binary' ]
+grep -Fxq '.githooks/** text eol=lf' "$project/.gitattributes"
+new_project lf-project
+printf 'check:\n\techo ok\n' >"$project/Makefile"
+printf '* text=auto eol=lf\n' >"$project/.gitattributes"
+init --detect
+[ "$(cat "$project/.gitattributes")" = '* text=auto eol=lf' ]
 
 # gate 는 launcher 가 없으면 원인을 알리고 push 를 막는다.
 new_project gate-project

@@ -84,6 +84,11 @@ grep -Fq 'check-message <file>' "$temporary/out" || fail 'an edited checkout ans
 cached="$temporary/cache/releases/$revision"
 [ -d "$cached" ] || fail 'the locked revision was not unpacked'
 
+# cache 는 지워도 되는 파일이다. Git 이 그 자리를 아직 기억해도 다시 꺼낸다.
+mv "$cached" "$temporary/removed"
+run vcs --help --project "$project" || fail 'a deleted cache was not unpacked again'
+grep -Fq 'check-message <file>' "$temporary/out" || fail 'the unpacked revision did not answer'
+
 # 손상된 cache 를 현재 checkout 으로 대체해 성공시키지 않는다.
 printf '\n# modified cache\n' >>"$cached/bin/engsys"
 if run verify --project "$project"; then fail 'a modified cache must fail verification'; fi

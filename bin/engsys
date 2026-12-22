@@ -16,12 +16,13 @@ unset ENGSYS_SYSTEM_ROOT
 caller_msys_no_pathconv=${MSYS_NO_PATHCONV-}
 unset MSYS_NO_PATHCONV
 
-# 프로젝트가 계약에 선언한 명령을 그 프로젝트에서 실행한다.
+# 프로젝트가 계약에 선언한 명령을 그 프로젝트에서 실행한다. 입력은 비운다. 부르는 쪽의 입력에는 Git 이
+# 준 ref 나 아직 돌리지 않은 명령의 목록이 있어, 명령이 읽으면 나머지 검사가 조용히 사라진다.
 run_declared_command() {
   if [ -n "$caller_msys_no_pathconv" ]; then
-    (cd "$1" && MSYS_NO_PATHCONV="$caller_msys_no_pathconv" sh -c "$2")
+    (cd "$1" && MSYS_NO_PATHCONV="$caller_msys_no_pathconv" sh -c "$2") </dev/null
   else
-    (cd "$1" && sh -c "$2")
+    (cd "$1" && sh -c "$2") </dev/null
   fi
 }
 
@@ -45,7 +46,7 @@ Usage:
   engsys docs new --type <type> <slug> [--project <directory>] [--path <directory>]
   engsys vcs check-message <file> [--project <directory>]
   engsys vcs check-branch [--project <directory>] [--branch <name>]
-  engsys vcs check-merge-request <file> [--title <text>] [--project <directory>]
+  engsys vcs check-merge-request [<file>] [--title <text>] [--project <directory>]
   engsys vcs merge-request-hook
   engsys vcs <base-branch|check-settings|settings> [--project <directory>] [--branch <name>]
   engsys vcs <tracker|check-tracker> [--project <directory>]
@@ -164,7 +165,7 @@ write_status_list() {
 }
 
 write_project_contract() {
-  project_dir=$1
+  contract_dir=$1
   name=$2
   verify=$3
   sources=$4
@@ -212,7 +213,7 @@ write_project_contract() {
     else
       printf '%s\n' '  lifecycle: {}'
     fi
-    # authoring_assign 과 vcs 값은 init 의 scope 에서 읽는다. 위치 인자가 이미 많다.
+    # authoring_assign 과 vcs_* 는 init 의 scope 에서 읽는다. 위치 인자가 이미 많다.
     if [ -n "${authoring_assign:-}" ]; then
       printf '%s\n' '  authoring:'
       printf '%s\n' '    assign:'
@@ -222,8 +223,14 @@ write_project_contract() {
         printf '        type: '; yaml_quote "$assign_type"; printf '\n'
       done
     fi
-    if [ -n "${vcs_model:-}" ]; then
+    if [ -n "${vcs_language:-}" ]; then
       printf '\n%s\n' 'vcs:'
+      printf '%s\n' '  commit:'
+      printf '    subject-language: '; yaml_quote "$vcs_language"; printf '\n'
+      case "$vcs_language" in ko) vcs_ending=noun ;; *) vcs_ending=imperative ;; esac
+      printf '    subject-ending: '; yaml_quote "$vcs_ending"; printf '\n'
+    fi
+    if [ -n "${vcs_model:-}" ]; then
       printf '%s\n' '  branch:'
       printf '    model: '; yaml_quote "$vcs_model"; printf '\n'
       if [ -n "${vcs_roles:-}" ]; then
@@ -238,9 +245,11 @@ write_project_contract() {
           [ -n "$role_branch" ] || continue
           printf '      - '; yaml_quote "$role_branch"; printf '\n'
         done
+        printf '%s\n' '  merge-request:'
+        printf '    target: '; yaml_quote "$(printf '%s\n' "$vcs_roles" | sed -n '1p' | cut -f 2)"; printf '\n'
       fi
     fi
-  } >"$project_dir/.engsys/project.yaml"
+  } >"$contract_dir/.engsys/project.yaml"
 }
 
 extract_generated_paths() {
@@ -320,22 +329,29 @@ detect_declarations() {
   detect_vcs "$dir"
 }
 
+# detect_vcs 가 모은 branch 가운데 후보의 순서로 처음 있는 이름이다.
+first_branch() {
+  for candidate in "$@"; do
+    if printf '%s\n' "$branches" | grep -Fxq "$candidate"; then printf '%s' "$candidate"; return; fi
+  done
+}
+
 detect_vcs() {
   dir=$1
-  [ -z "$vcs_model" ] || return 0
-  branches=$(git -C "$dir" for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null || true)
-  production=
-  development=
-  for candidate in main master trunk; do
-    case "
-$branches" in *"
-$candidate"*) production=$candidate; break ;; esac
-  done
-  for candidate in develop dev development; do
-    case "
-$branches" in *"
-$candidate"*) development=$candidate; break ;; esac
-  done
+  # 이미 쓰던 말을 따른다. 바이트로 찾으므로 locale 에 기대지 않는다.
+  vcs_language=en
+  if git -C "$dir" log -50 --format=%s 2>/dev/null \
+      | LC_ALL=C grep -q "$(printf '[\352-\355][\200-\277][\200-\277]')"; then
+    vcs_language=ko
+  fi
+  printf '%s\n' "detected commit subject language: $vcs_language"
+  # 새 clone 에는 기본 branch 만 있고 나머지는 origin 아래에 있다. 첫 commit 전에는 그 commit 이 만들
+  # 이름만 있다.
+  branches=$(git -C "$dir" for-each-ref --format='%(refname:lstrip=2)' refs/heads
+    git -C "$dir" for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin
+    git -C "$dir" symbolic-ref --short HEAD 2>/dev/null || true)
+  production=$(first_branch main master trunk)
+  development=$(first_branch develop dev development)
   [ -n "$production" ] || return 0
   if [ -n "$development" ]; then
     vcs_model=env-branch
@@ -377,7 +393,12 @@ write_session_gate() {
   dir=$1
   template="$system_root/templates/project/.claude"
   mkdir -p "$dir/.claude/hooks"
-  cp "$template/hooks/merge-request.sh" "$dir/.claude/hooks/merge-request.sh"
+  if [ -e "$dir/.claude/hooks/merge-request.sh" ]; then
+    printf '%s\n' 'kept the existing .claude/hooks/merge-request.sh; it has to do what this one does:' \
+      "  $template/hooks/merge-request.sh"
+  else
+    cp "$template/hooks/merge-request.sh" "$dir/.claude/hooks/merge-request.sh"
+  fi
   if [ -e "$dir/.claude/settings.json" ]; then
     printf '%s\n' 'kept the existing .claude/settings.json; add the PreToolUse hook in it yourself:' \
       "  $template/settings.json"
@@ -385,6 +406,29 @@ write_session_gate() {
     cp "$template/settings.json" "$dir/.claude/settings.json"
     printf '%s\n' 'wrote .claude/settings.json with the merge request check'
   fi
+}
+
+# clone 이 받아야 검사가 도는 파일이다. 하나라도 빠지거나 바뀌면 그 clone 에서만 검사가 사라진다.
+clone_files='.engsys/project.yaml .engsys/lock.yaml .claude/settings.json .claude/hooks/merge-request.sh
+  .claude/rules/engineering-system.md .githooks/commit-msg .githooks/pre-push'
+
+# Git for Windows 는 checkout 할 때 줄 끝을 CRLF 로 바꾼다. 그러면 sh 가 hook 을 읽지 못해 commit 과 push,
+# 그리고 Claude Code 의 모든 명령이 막힌다. .gitattributes 가 있으면 그 설정과 무관하게 LF 로 남는다.
+crlf_files() (
+  cd "$1" || exit 1
+  # shellcheck disable=SC2086
+  for clone_file in $clone_files; do
+    case "$clone_file" in *.md|*.json) continue ;; esac
+    [ ! -e "$clone_file" ] || git check-attr text eol -- "$clone_file" | grep -Eq ': (text: unset|eol: lf)$' \
+      || printf '%s\n' "$clone_file"
+  done
+)
+
+write_line_endings() {
+  [ -n "$(crlf_files "$1")" ] || return 0
+  [ ! -s "$1/.gitattributes" ] || [ -z "$(tail -c 1 "$1/.gitattributes")" ] || printf '\n' >>"$1/.gitattributes"
+  printf '%s text eol=lf\n' '.engsys/**' '.githooks/**' '.claude/hooks/**' >>"$1/.gitattributes"
+  printf '%s\n' 'added LF line endings for the hooks and the contract to .gitattributes'
 }
 
 write_project_hook() {
@@ -414,6 +458,7 @@ init() {
   generated=
   lifecycles=
   authoring_assign=
+  vcs_language=
   vcs_model=
   vcs_roles=
   detect=false
@@ -484,8 +529,10 @@ init() {
     printf '\n%s\n' '--- .engsys/project.yaml (미리보기, 쓰지 않음) ---'
     cat "$dry_root/.engsys/project.yaml"
     printf '%s\n' '--- 끝 ---'
-    [ "$hooks" = false ] || printf '\n%s\n' \
-      '--hooks: .githooks/commit-msg 와 .githooks/pre-push 를 심고 core.hooksPath 를 설정한다'
+    if [ "$hooks" = true ]; then
+      printf '\n%s\n' '--hooks: .githooks/commit-msg 와 .githooks/pre-push 를 심고 core.hooksPath 를 설정한다'
+      replaced_hooks "$project_dir"
+    fi
     rm -rf "$dry_root"
     printf '\n%s\n' "Nothing was written. Re-run without --dry-run to apply."
     return
@@ -503,6 +550,7 @@ init() {
   write_session_gate "$project_dir"
 
   [ "$hooks" = false ] || write_project_hook "$project_dir"
+  write_line_endings "$project_dir"
 
   printf '%s\n' "Initialized Engineering System contract in $project_dir"
 }
@@ -626,10 +674,12 @@ check_contract() {
     [ ! -e "$1/.engsys/$leftover" ] || die "engsys no longer reads .engsys/$leftover; delete it"
   done
   # Git 이 무시하는 파일은 clone 에 없다. 여기서는 검사가 돌고 팀원에게서는 돌지 않는다.
-  ignored_file=$(cd "$1" && git check-ignore .engsys/project.yaml .engsys/lock.yaml .claude/settings.json \
-    .claude/hooks/merge-request.sh .claude/rules/engineering-system.md .githooks/commit-msg \
-    .githooks/pre-push | sed -n '1p')
+  # shellcheck disable=SC2086
+  ignored_file=$(cd "$1" && git check-ignore $clone_files | sed -n '1p')
   [ -z "$ignored_file" ] || die "Git ignores $ignored_file, so a clone does not get it; change .gitignore"
+  crlf_file=$(crlf_files "$1" | sed -n '1p')
+  [ -z "$crlf_file" ] || die "a clone on Windows gets CRLF line endings in $crlf_file, and sh cannot run or read it
+  add to .gitattributes: ${crlf_file%/*}/** text eol=lf"
 
   require_known_keys "$contract" '' 'project|commands|documentation|vcs'
   # 오타 난 변형은 아무 platform 에서도 실행되지 않는다. 조용히 무시하면 검사하지 않은 것을 통과시킨다.
@@ -663,7 +713,7 @@ check_lock() {
   lock="$1/.engsys/lock.yaml"
   # 표준 저장소는 자기 working tree 로 자기를 판정한다. 고정할 revision 이 없다.
   [ "$1" != "$system_root" ] || return 0
-  [ -f "$lock" ] || die "missing .engsys/lock.yaml; run engsys init or restore the lock from Git"
+  [ -f "$lock" ] || die "missing .engsys/lock.yaml; restore it from Git or run: engsys upgrade --apply"
   require_unix_line_endings "$lock"
   grep -Fxq 'lock-version: 1' "$lock" || die "lock has unsupported lock-version"
   require_known_keys "$lock" '' 'lock-version|system'
@@ -691,14 +741,19 @@ check() {
   printf '%s\n' "engsys check passed: $project_dir"
 }
 
-# git 이 pre-push hook 에 주는 ref 목록에서 전송할 commit 을 꺼내 하나씩 본다. 지우는 ref 는 볼
-# commit 이 없다.
+# git 이 pre-push hook 에 주는 ref 목록에서 받을 쪽의 branch 이름과 그 끝의 commit 을 본다. 이름은 지금
+# checkout 한 branch 가 아니라 받을 쪽의 것이다. 둘은 다를 수 있다. 지우는 ref 는 볼 commit 이 없다.
 verify_push() {
   push_project=$1
-  push_commits=$(awk '$2 ~ /[^0]/ { print $2 }' | LC_ALL=C sort -u)
-  [ -n "$push_commits" ] || return 0
-  vcs check-branch --project "$push_project"
-  for push_commit in $push_commits; do
+  push_refs=$(awk '$2 ~ /[^0]/ { print $2, $3 }')
+  if [ -z "$push_refs" ]; then
+    printf '%s\n' 'engsys: Git named no commit to push, so nothing was checked'
+    return 0
+  fi
+  for push_branch in $(printf '%s\n' "$push_refs" | sed -n 's|^[^ ]* refs/heads/||p'); do
+    vcs check-branch --project "$push_project" --branch "$push_branch"
+  done
+  for push_commit in $(printf '%s\n' "$push_refs" | cut -d ' ' -f 1 | LC_ALL=C sort -u); do
     verify --project "$push_project" --revision "$push_commit"
   done
 }
@@ -769,8 +824,9 @@ upgrade() {
   done
   project_dir=$(normalise_project_dir "$project_dir")
   lock="$project_dir/.engsys/lock.yaml"
-  [ -f "$lock" ] || die "missing .engsys/lock.yaml; run engsys init first"
-  printf '%s\n' "engsys for $project_dir: $(lock_revision "$lock") -> $(system_revision)"
+  locked=none
+  [ ! -f "$lock" ] || locked=$(lock_revision "$lock")
+  printf '%s\n' "engsys for $project_dir: $locked -> $(system_revision)"
   # 새 revision 이 이 프로젝트를 받아들일 때만 lock 을 쓴다. 실패하면 되돌릴 것이 없다. hook 이 부르는
   # engsys 도 이 checkout 이어야 한다. lock 은 아직 옛 revision 을 가리킨다.
   export ENGSYS_USE_CHECKOUT=1
