@@ -1,18 +1,15 @@
 engsys-document-review: 1
 document: README.ko.md
-blob: 1dc89c988e9a3899ee52ad08522928826b8dd8c4
+blob: 087fad6228976faec205d82f9a2129b96815cfbe
 decision: pass
-reviewer: claude-opus-5-5 (self-review)
-audience: 표준을 쓰는 개발자와 리뷰어
-purpose: 표준을 프로젝트에 붙이는 방법과 각 명령·gate가 검사하는 것
+reviewer: claude-opus-5-6 (self-review)
+audience: 표준을 사용하는 개발자와 리뷰어
+purpose: 표준을 프로젝트에 붙이는 방법과 각 명령·gate 가 검사하는 것
 
-README.ko.md is the Korean README for the same readers, written in terse bullet style with noun-form
-endings (개조식, 명사형 종결) as the user requested; it mirrors README.md section by section.
-Converted each prose paragraph into labelled bullets (대상, 범위, 이유, 한계) while keeping the causal
-reasons (e.g. why --yes is required without a terminal, why core.hooksPath must be set per clone,
-why PATH alone leaves the gate off) and every command, flag, path and ADR link.
-Code blocks and CLI output are byte-identical to the original Korean README.
-Checked prose lines for verb endings (~한다/~합니다); none remain outside code blocks.
-Limitation: two subheadings (Claude Code 연결 경로, branch model) were added for structure, mirrored in
-README.md.
+전문을 읽고 영어판과 같은 두 곳을 고쳤다.
+팀원 절은 plugin 의 hook 이 PATH 의 engsys 를 부른다고 했으나, 문서 hook 과 merge request hook 은 plugin 에
+든 engsys 를 쓴다. PATH 가 필요한 것은 commit-msg 와 pre-push 다.
+두 단계를 모두 건너뛰면 push 가 막힌다고 했으나, setup 을 건너뛰면 core.hooksPath 가 없어 Git 이 hook 을
+부르지 않는다. 두 경우를 나눠 적었다.
+한계: Windows 절은 읽기만 했고 Windows 에서 실행하지 않았다.
 

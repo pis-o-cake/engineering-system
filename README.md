@@ -97,9 +97,9 @@ guardrails **attach automatically** when a teammate opens the project in Claude 
 the desktop app, or an IDE extension alike. They do not need to know about `engsys claude`
 ([ADR 0023](docs/adr/0023-the-standard-ships-as-a-plugin-marketplace.md)).
 
-**The plugin does not carry the code that judges, though.** What attaches is the skills and the
-hook wiring, and those hooks call `engsys` on PATH. Without `engsys`, the plugin is attached but
-judges nothing. `engsys doctor` reports this state as a failure.
+**The plugin does not cover the Git hooks, though.** Its own hooks use the `engsys` it carries, but
+`commit-msg` and `pre-push` run outside Claude Code and call `engsys` on PATH. `engsys doctor`
+reports a missing `engsys` as a failure.
 
 So each teammate still does the remaining two steps once.
 
@@ -108,13 +108,13 @@ git clone https://github.com/pis-o-cake/engineering-system && cd engineering-sys
 cd /my/project && engsys setup
 ```
 
-- **`install.sh`** — the plugin does not carry the judging code (`engsys`). It must exist on each
-  machine.
+- **`install.sh`** — puts `engsys` on PATH, where the Git hooks look for it.
 - **`engsys setup`** — sets `core.hooksPath`. That setting lives in `.git/config` and is **not
   committed**, so a clone alone does not carry it. Without it, Git does not call the hook files
   even though they exist.
 
-If both are skipped, `pre-push` reports the cause and blocks the push.
+If only `install.sh` is skipped, `pre-push` reports the cause and blocks the push. If
+`engsys setup` is skipped, Git calls no hook and the push goes out unchecked.
 
 ### When setup fails
 
