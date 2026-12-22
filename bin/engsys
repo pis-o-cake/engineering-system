@@ -1,12 +1,14 @@
 #!/bin/sh
 
-# Dependency-free project adapter for the Engineering System plugin.
+# Checks a project against its Engineering System contract. Dependency-free POSIX sh.
 set -eu
 
 # git 은 hook 을 부를 때 GIT_INDEX_FILE 같은 변수를 상대 경로로 물려준다. 그대로 두면 engsys 가
 # cache worktree 를 상대로 도는 git 호출까지 호출자의 index 를 집어 전 파일을 변경으로 읽고,
 # 멀쩡한 cache 를 "local changes" 로 죽인다. 대상 저장소는 언제나 git -C 로 지정한다.
 unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_NAMESPACE
+# 판정하는 코드는 언제나 이 파일이 든 checkout 의 것이다. 부른 쪽의 값을 물려받지 않는다.
+unset ENGSYS_SYSTEM_ROOT
 
 # MSYS_NO_PATHCONV=1 을 건 채로 engsys 를 부르면 native git.exe 가 /c/Users/... 형태를 못 열고,
 # 실패는 "cached revision is invalid" 로 나와 멀쩡한 cache 를 의심하게 만든다. 자기 git 호출은
@@ -23,11 +25,7 @@ run_declared_command() {
   fi
 }
 
-if [ -n "${ENGSYS_SYSTEM_ROOT:-}" ]; then
-  system_root=$(CDPATH= cd -- "$ENGSYS_SYSTEM_ROOT" && pwd)
-else
-  system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-fi
+system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 
 die() {
   printf '%s\n' "engsys: $*" >&2
@@ -38,13 +36,11 @@ usage() {
   cat <<'EOF'
 Usage:
   engsys init [--detect | --verify <command>] [options]
-  engsys check [--project <directory>] [--revision <commit>]
   engsys setup [--project <directory>] [--yes]
   engsys doctor [--project <directory>]
-  engsys hooks <status|update> [--project <directory>] [--force] [--adopt]
-  engsys sync [--project <directory>]
-  engsys verify [--project <directory>] [--revision <commit>]
-  engsys review <status|record|check> [options]
+  engsys check [--project <directory>] [--revision <commit>]
+  engsys verify [--project <directory>] [--revision <commit> | --push]
+  engsys upgrade [--project <directory>] [--apply]
   engsys docs check [--project <directory>] [--path <document>]
   engsys docs new --type <type> <slug> [--project <directory>] [--path <directory>]
   engsys vcs check-message <file> [--project <directory>]
@@ -53,10 +49,11 @@ Usage:
   engsys vcs merge-request-hook
   engsys vcs <base-branch|check-settings|settings> [--project <directory>] [--branch <name>]
   engsys vcs <tracker|check-tracker> [--project <directory>]
-  engsys upgrade [--project <directory>] [--apply]
-  engsys resolve [--project <directory>]
-  engsys claude [--project <directory>] [claude arguments...]
   engsys shellenv
+
+  check judges everything the contract declares without running project code. verify also runs the
+  project's own commands. verify --push reads the refs Git gives a pre-push hook on stdin.
+  upgrade checks the project with this checkout and, with --apply, locks its revision.
 
 Environment:
   ENGSYS_USE_CHECKOUT=1       Judge with this checkout instead of the locked revision
@@ -66,9 +63,8 @@ Options for init:
   --project <directory>       Target Git worktree (default: current directory)
   --detect                    Fill unset declarations by inspecting the project
   --dry-run                   Show what init would write and change nothing
-  --hooks                     Write .githooks/pre-push and point core.hooksPath at it
+  --hooks                     Write .githooks/commit-msg and pre-push and register them
   --name <name>               Project name (default: directory name)
-  --profile <profile>         System profile (default: baseline)
   --verify <command>          Project-native verification command (required)
   --source <name=path>        Source-of-truth path; repeatable
   --policy <path>             Documentation policy path
@@ -106,106 +102,14 @@ require_worktree() {
     || die "target is not a Git worktree: $1"
 }
 
-require_profile() {
-  require_profile_name "$1"
-  [ -f "$system_root/profiles/$1.yaml" ] || die "unknown profile: $1"
-}
-
-require_profile_name() {
-  case "$1" in
-    ''|*[!A-Za-z0-9_-]*) die "invalid profile name: $1" ;;
-  esac
-}
-
 require_relative_path() {
   case "$1" in
     ''|/*|..|../*|*/../*|*/..) die "path must be project-relative: $1" ;;
   esac
 }
 
-profile_packages() {
-  awk '
-    /^packages:$/ { in_packages = 1; next }
-    /^[A-Za-z]/ { in_packages = 0 }
-    in_packages && /^  - / { sub(/^  -[ \t]*/, ""); print }
-  ' "$system_root/profiles/$1.yaml"
-}
-
-package_version() {
-  sed -n 's/^  version:[[:space:]]*//p' "$system_root/packages/$1/package.yaml" | sed -n '1p'
-}
-
-system_revision() {
-  git -C "$system_root" rev-parse HEAD 2>/dev/null || printf '%s' 'unversioned'
-}
-
-system_is_clean() {
-  [ -z "$(git -C "$system_root" status --porcelain --untracked-files=no 2>/dev/null)" ]
-}
-
-cache_root() {
-  if [ -n "${ENGSYS_CACHE_DIR:-}" ]; then
-    printf '%s' "$ENGSYS_CACHE_DIR"
-  elif [ -n "${XDG_CACHE_HOME:-}" ]; then
-    printf '%s/engineering-system' "$XDG_CACHE_HOME"
-  else
-    printf '%s/.cache/engineering-system' "$HOME"
-  fi
-}
-
-require_safe_revision() {
-  case "$1" in
-    ''|*[!A-Za-z0-9._-]*) die "unsupported lock revision: $1" ;;
-  esac
-}
-
-project_profile() {
-  profile=$(sed -n 's/^  profile:[[:space:]]*//p' "$1" | sed -n '1p')
-  yaml_unquote "$profile"
-}
-
-lock_package_names() {
-  awk '
-    /^packages:$/ { in_packages = 1; next }
-    in_packages && /^  [A-Za-z0-9_-]+:$/ {
-      name = $0
-      sub(/^  /, "", name)
-      sub(/:$/, "", name)
-      print name
-    }
-  ' "$1"
-}
-
-lock_package_value() {
-  lock=$1
-  package=$2
-  key=$3
-  value=$(awk -v package="$package" -v key="$key" '
-    $0 == "  " package ":" { in_package = 1; next }
-    in_package && /^  [A-Za-z0-9_-]+:$/ { exit }
-    in_package && $0 ~ "^    " key ":[[:space:]]*" {
-      sub("^    " key ":[[:space:]]*", "")
-      print
-      exit
-    }
-  ' "$lock")
-  yaml_unquote "$value"
-}
-
-lock_system_revision() {
-  revision=$(sed -n '/^system:$/,/^profile:$/s/^  revision:[[:space:]]*//p' "$1" | sed -n '1p')
-  yaml_unquote "$revision"
-}
-
-. "$system_root/lib/plugin-runtime.sh"
-
-list_contains() {
-  printf '%s\n' "$1" | grep -Fxq "$2"
-}
-
-top_level_keys() {
-  sed -n 's/^\([A-Za-z][A-Za-z0-9_-]*\):.*$/\1/p' "$1"
-}
+. "$system_root/lib/release.sh"
+. "$system_root/lib/adoption.sh"
 
 # venv 의 실행 경로처럼 OS 마다 갈리는 명령만 platform 변형으로 선언한다. Git Bash 의 uname 은
 # MINGW64_NT-10.0 처럼 답한다.
@@ -261,18 +165,15 @@ write_status_list() {
 
 write_project_contract() {
   project_dir=$1
-  profile=$2
-  name=$3
-  verify=$4
-  sources=$5
-  policy=$6
-  architecture=$7
-  generated=$8
-  lifecycles=$9
+  name=$2
+  verify=$3
+  sources=$4
+  policy=$5
+  architecture=$6
+  generated=$7
+  lifecycles=$8
 
   {
-    printf '%s\n' 'system:'
-    printf '  profile: '; yaml_quote "$profile"; printf '\n\n'
     printf '%s\n' 'project:'
     printf '  name: '; yaml_quote "$name"; printf '\n'
     if [ -n "$sources" ]; then
@@ -311,8 +212,7 @@ write_project_contract() {
     else
       printf '%s\n' '  lifecycle: {}'
     fi
-    # authoring_assign 과 review_scopes 는 init 의 scope 에서 읽는다. 이 함수는 POSIX shell 이
-    # 직접 참조할 수 있는 위치 인자를 이미 모두 쓴다.
+    # authoring_assign 과 vcs 값은 init 의 scope 에서 읽는다. 위치 인자가 이미 많다.
     if [ -n "${authoring_assign:-}" ]; then
       printf '%s\n' '  authoring:'
       printf '%s\n' '    assign:'
@@ -320,14 +220,6 @@ write_project_contract() {
         [ -n "$assign_path" ] || continue
         printf '      - path: '; yaml_quote "$assign_path"; printf '\n'
         printf '        type: '; yaml_quote "$assign_type"; printf '\n'
-      done
-    fi
-    if [ -n "${review_scopes:-}" ]; then
-      printf '%s\n' '  review:'
-      printf '%s\n' '    scopes:'
-      printf '%s\n' "$review_scopes" | while IFS= read -r review_scope; do
-        [ -n "$review_scope" ] || continue
-        printf '      - '; yaml_quote "$review_scope"; printf '\n'
       done
     fi
     if [ -n "${vcs_model:-}" ]; then
@@ -351,35 +243,6 @@ write_project_contract() {
   } >"$project_dir/.engsys/project.yaml"
 }
 
-write_lock() {
-  project_dir=$1
-  profile=$2
-  lock_destination=${3:-"$project_dir/.engsys/lock.yaml"}
-  revision=$(system_revision)
-  [ "$revision" != unversioned ] \
-    || die "system checkout is not a Git repository; cannot record a lock revision"
-  # 검증은 working tree로 돌지만 lock은 commit만 가리킬 수 있다. 어긋남을 조용히 넘기지 않는다.
-  system_is_clean || printf '%s\n' \
-    "engsys: warning: system checkout has uncommitted changes; the lock records committed revision $revision" >&2
-
-  {
-    printf '%s\n' 'lock-version: 1'
-    printf '%s\n' 'system:'
-    printf '%s\n' '  repository: github.com/pis-o-cake/engineering-system'
-    printf '  revision: '; yaml_quote "$revision"; printf '\n'
-    printf 'profile: '; yaml_quote "$profile"; printf '\n'
-    printf '%s\n' 'packages:'
-    profile_packages "$profile" | while IFS= read -r package; do
-      [ -f "$system_root/packages/$package/package.yaml" ] || die "profile references missing package: $package"
-      version=$(package_version "$package")
-      [ -n "$version" ] || die "package has no version: $package"
-      printf '  %s:\n' "$package"
-      printf '    version: '; yaml_quote "$version"; printf '\n'
-      printf '    revision: '; yaml_quote "$revision"; printf '\n'
-    done
-  } >"$lock_destination"
-}
-
 extract_generated_paths() {
   awk -v requested=output -f "$system_root/lib/generated-documents.awk" "$1"
 }
@@ -387,25 +250,6 @@ extract_generated_paths() {
 extract_generated_commands() {
   awk -v requested=command -v platform="${2:-$(current_platform)}" \
     -f "$system_root/lib/generated-documents.awk" "$1"
-}
-
-sync_generated_paths() {
-  project_dir=$1
-  destination=$2
-  temporary="$destination.tmp.$$"
-  cleanup_temporary() {
-    cleanup_status=$?
-    rm -f "$temporary"
-    trap - 0 1 2 15
-    exit "$cleanup_status"
-  }
-  trap cleanup_temporary 0 1 2 15
-  extract_generated_paths "$project_dir/.engsys/project.yaml" >"$temporary"
-  while IFS= read -r output || [ -n "$output" ]; do
-    require_relative_path "$output"
-  done <"$temporary"
-  mv "$temporary" "$destination"
-  trap - 0 1 2 15
 }
 
 # Detection fills declarations a new project would otherwise type by hand. Every value it
@@ -527,50 +371,20 @@ detect_authoring() {
   declare a type on each document, then add it to documentation.authoring.assign"
 }
 
-# 표준의 origin 에서 marketplace 좌표를 얻는다. 프로젝트가 이 값을 적으면 어떤 Claude Code
-# 로 열든 — CLI 든 데스크톱 앱이든 — skill 과 hook 이 붙는다. engsys claude 를 알 필요가 없다.
-marketplace_repo() {
-  origin=$(git -C "$system_root" remote get-url origin 2>/dev/null || true)
-  case "$origin" in
-    https://github.com/*) repo=${origin#https://github.com/} ;;
-    git@github.com:*) repo=${origin#git@github.com:} ;;
-    *) return 1 ;;
-  esac
-  repo=${repo%.git}
-  repo=${repo%/}
-  [ -n "$repo" ] || return 1
-  printf '%s' "$repo"
-}
-
-marketplace_name() {
-  manifest="$system_root/.claude-plugin/marketplace.json"
-  [ -f "$manifest" ] || return 1
-  name_value=$(sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$manifest" | sed -n '1p')
-  [ -n "$name_value" ] || return 1
-  printf '%s' "$name_value"
-}
-
-# 이 파일은 프로젝트가 commit 한다. 표준은 없을 때만 쓰고 이미 있는 것은 덮지 않는다.
-write_project_plugin_settings() {
+# 세션이 여는 merge request 는 Git 안에 없어 Git hook 이 볼 수 없다. 프로젝트의 Claude Code 설정에
+# 검사를 등록해, 세션을 어떻게 열든 같은 검사가 돌게 한다. 이미 있는 설정은 프로젝트의 것이다.
+write_session_gate() {
   dir=$1
-  mkdir -p "$dir/.claude"
-  settings="$dir/.claude/settings.json"
-  if [ -e "$settings" ]; then
-    printf '%s
-' 'kept the existing .claude/settings.json'
-    return 0
+  template="$system_root/templates/project/.claude"
+  mkdir -p "$dir/.claude/hooks"
+  cp "$template/hooks/merge-request.sh" "$dir/.claude/hooks/merge-request.sh"
+  if [ -e "$dir/.claude/settings.json" ]; then
+    printf '%s\n' 'kept the existing .claude/settings.json; add the PreToolUse hook in it yourself:' \
+      "  $template/settings.json"
+  else
+    cp "$template/settings.json" "$dir/.claude/settings.json"
+    printf '%s\n' 'wrote .claude/settings.json with the merge request check'
   fi
-  if ! plugin_repo=$(marketplace_repo) || ! plugin_market=$(marketplace_name); then
-    cp "$system_root/templates/project/.claude/settings.json" "$settings"
-    printf '%s
-' 'wrote .claude/settings.json without the marketplace declaration'
-    printf '%s
-' '  the system checkout has no GitHub origin; add extraKnownMarketplaces yourself'
-    return 0
-  fi
-  sed -e "s|__MARKETPLACE__|$plugin_market|g" -e "s|__REPO__|$plugin_repo|g" \
-    "$system_root/templates/project/.claude/settings.json" >"$settings"
-  printf '%s\n' "wrote .claude/settings.json declaring engsys@$plugin_market from $plugin_repo"
 }
 
 write_project_hook() {
@@ -584,25 +398,14 @@ write_project_hook() {
     else
       cp "$source_hook" "$dir/.githooks/$hook_name"
       chmod +x "$dir/.githooks/$hook_name"
-      hook_seed_hash=$(git hash-object -- "$source_hook")
-      record_hook_baseline "$dir" "$hook_name" "$hook_seed_hash" "$hook_seed_hash"
       printf 'wrote .githooks/%s\n' "$hook_name"
     fi
   done
-  current=$(git -C "$dir" config --get core.hooksPath 2>/dev/null || true)
-  if [ -z "$current" ]; then
-    git -C "$dir" config core.hooksPath .githooks
-    printf '%s\n' 'registered core.hooksPath .githooks'
-  elif [ "$current" = .githooks ]; then
-    printf '%s\n' 'core.hooksPath is already .githooks'
-  else
-    printf '%s\n' "left core.hooksPath as $current; run the gate from there or change it yourself"
-  fi
+  register_hooks_path "$dir"
 }
 
 init() {
   project_dir=$(pwd)
-  profile=baseline
   name=
   verify=
   sources=
@@ -611,7 +414,6 @@ init() {
   generated=
   lifecycles=
   authoring_assign=
-  review_scopes=
   vcs_model=
   vcs_roles=
   detect=false
@@ -624,7 +426,6 @@ init() {
       --detect) detect=true; shift ;;
       --dry-run) dry_run=true; shift ;;
       --hooks) hooks=true; shift ;;
-      --profile) require_value "$@"; profile=$2; shift 2 ;;
       --name) require_value "$@"; name=$2; shift 2 ;;
       --verify) require_value "$@"; verify=$2; shift 2 ;;
       --source)
@@ -665,10 +466,9 @@ init() {
 
   project_dir=$(normalise_project_dir "$project_dir")
   require_worktree "$project_dir"
-  require_profile "$profile"
 
   if [ -e "$project_dir/.engsys/project.yaml" ] || [ -e "$project_dir/.engsys/lock.yaml" ]; then
-    die "project contract already exists; inspect it and use engsys sync or upgrade instead"
+    die "project contract already exists; inspect it and use engsys upgrade instead"
   fi
 
   [ "$detect" = false ] || detect_declarations "$project_dir"
@@ -679,7 +479,7 @@ init() {
   if [ "$dry_run" = true ]; then
     dry_root=$(mktemp -d)
     mkdir -p "$dry_root/.engsys"
-    write_project_contract "$dry_root" "$profile" "$name" "$verify" "$sources" "$policy" \
+    write_project_contract "$dry_root" "$name" "$verify" "$sources" "$policy" \
       "$architecture" "$generated" "$lifecycles"
     printf '\n%s\n' '--- .engsys/project.yaml (미리보기, 쓰지 않음) ---'
     cat "$dry_root/.engsys/project.yaml"
@@ -692,18 +492,15 @@ init() {
   fi
 
   mkdir -p "$project_dir/.engsys" "$project_dir/.claude/rules"
-  write_project_contract "$project_dir" "$profile" "$name" "$verify" "$sources" "$policy" "$architecture" "$generated" "$lifecycles"
-  write_lock "$project_dir" "$profile"
-  sync_generated_paths "$project_dir" "$project_dir/.engsys/generated-paths.txt"
+  write_project_contract "$project_dir" "$name" "$verify" "$sources" "$policy" "$architecture" "$generated" "$lifecycles"
+  write_lock "$project_dir/.engsys/lock.yaml"
 
   route="$project_dir/.claude/rules/engineering-system.md"
   if [ ! -e "$route" ]; then
     cp "$system_root/templates/project/.claude/rules/engineering-system.md" "$route"
   fi
 
-  # skill 과 hook 을 세션마다 설치하지 않아도 되도록 이 파일이 표준을 가리킨다. 저장소에
-  # 들어 있으므로 어떤 Claude Code 로 열든 같게 돈다.
-  write_project_plugin_settings "$project_dir"
+  write_session_gate "$project_dir"
 
   [ "$hooks" = false ] || write_project_hook "$project_dir"
 
@@ -720,8 +517,7 @@ docs() {
     *) die "unknown docs action: $action" ;;
   esac
   if [ "$docs_action" = new ]; then
-    ENGSYS_SYSTEM_ROOT="$system_root" \
-      sh "$system_root/packages/docs-gov/bin/new-document.sh" "$@"
+    sh "$system_root/packages/docs-gov/bin/new-document.sh" "$@"
     return
   fi
   docs_path=
@@ -737,60 +533,11 @@ docs() {
   require_worktree "$project_dir"
   set -- --project "$project_dir"
   [ -z "$docs_path" ] || set -- "$@" --path "$docs_path"
-  ENGSYS_SYSTEM_ROOT="$system_root" \
-    sh "$system_root/packages/docs-gov/bin/check-structure.sh" "$@"
+  sh "$system_root/packages/docs-gov/bin/check-structure.sh" "$@"
 }
 
-# 프로젝트가 고정한 revision 으로 실행을 넘긴다. PATH 의 engsys 는 실행기이고, 판정하는 코드는
-# 언제나 그 프로젝트의 lock 이 가리키는 release 에서 온다. 그러지 않으면 같은 프로젝트를 검사한
-# 결과가 개발자마다 달라진다.
-project_from_arguments() {
-  argument_project=$(pwd)
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --project)
-        if [ "$#" -ge 2 ]; then argument_project=$2; shift 2; else shift; fi
-        ;;
-      *) shift ;;
-    esac
-  done
-  printf '%s' "$argument_project"
-}
-
-exec_locked_revision() {
-  locked_command=$1
-  shift
-  # 재귀 방지, 개발용 탈출구, 그리고 이 레포 자신은 자기 working tree 로 돈다.
-  [ -z "${ENGSYS_PINNED:-}" ] || return 0
-  [ -z "${ENGSYS_USE_CHECKOUT:-}" ] || return 0
-
-  locked_project=$(project_from_arguments "$@")
-  [ -d "$locked_project" ] || return 0
-  locked_project=$(CDPATH= cd -- "$locked_project" && pwd -P)
-  [ "$locked_project" != "$system_root" ] || return 0
-
-  locked_file="$locked_project/.engsys/lock.yaml"
-  [ -f "$locked_file" ] || return 0
-  locked_revision=$(lock_system_revision "$locked_file")
-  [ -n "$locked_revision" ] || return 0
-  # 같은 commit 이더라도 미커밋 수정은 잠긴 표준이 아니다.
-  if [ "$locked_revision" = "$(system_revision)" ] && system_is_clean; then
-    return 0
-  fi
-
-  if ! locked_root=$(resolve_locked_plugin "$locked_project"); then
-    die "locked revision $locked_revision could not be prepared; fetch it or repair the cache before retrying"
-  fi
-  [ -x "$locked_root/bin/engsys" ] \
-    || die "locked revision $locked_revision has no executable bin/engsys"
-  ENGSYS_PINNED=1 exec "$locked_root/bin/engsys" "$locked_command" "$@"
-}
-
-# 프로젝트가 복사한 hook 은 그 프로젝트가 소유한다. 표준이 덮어쓰지 않으므로 사본이 template 과
-# 언제 갈라졌는지 알 방법이 필요하다. 기록은 두 해시다 — 사본이 근거한 template, 그리고 기록
-# 시점의 사본. 둘을 함께 두어야 설치 직후와 프로젝트가 고친 뒤 유지하기로 한 것을 구분한다.
-. "$system_root/lib/adoption.sh"
-
+# 선언한 block 이 파싱되지 않으면 검사는 조용히 0건으로 통과한다. 들여쓰기를 잘못 쓴 계약이
+# 그대로 gate 를 지나가는 것을 막기 위해, 선언했는데 내용이 없는 경우를 오류로 본다.
 contract_block() {
   awk -v top="$1" -v want="$2" '
     $0 == top ":" { in_top = 1; next }
@@ -835,7 +582,7 @@ require_tree_is_commit() {
 }
 
 # CRLF 로 checkout 된 계약은 값 끝에 CR 을 달고 온다. 그 상태의 오류는 원인을 가리키지 않으므로
-# ("invalid profile name: 'baseline'") 먼저 잡아서 무엇을 해야 하는지 말한다.
+# 먼저 잡아서 무엇을 해야 하는지 말한다.
 require_unix_line_endings() {
   [ -f "$1" ] || return 0
   # CR 을 지운 결과가 원본과 같으면 CR 이 없었다는 뜻이다. grep 에 CR 을 넘기는 방법은 shell 마다
@@ -844,6 +591,74 @@ require_unix_line_endings() {
   die "$1 has CRLF line endings; the POSIX sh parsers read the carriage return as part of a value
   편집기에서 위 파일의 줄바꿈을 LF 로 바꾸고 저장한 뒤 다시 실행한다.
   파일 내용은 유지하고 줄바꿈만 변환한다. .gitattributes 적용 여부도 확인한다."
+}
+
+# engsys 가 읽지 않는 key 는 선언해도 아무 일도 하지 않는다. 오타와 없어진 기능을 여기서 잡는다.
+# 계약 형식의 정본은 schemas/ 다. 프로젝트에서는 dependency 없이 돌아야 해 두 단계까지만 본다.
+require_known_keys() {
+  if [ -z "$2" ]; then
+    declared_keys=$(sed -n 's/^\([A-Za-z][A-Za-z0-9_-]*\):.*$/\1/p' "$1")
+  else
+    declared_keys=$(sed -n "/^$2:/,/^[A-Za-z]/s/^  \([A-Za-z0-9_-]*\):.*\$/$2.\1/p" "$1")
+  fi
+  unknown_key=$(printf '%s\n' "$declared_keys" | grep -vxE "${2:+$2\.}($3)" | sed -n '1p')
+  [ -z "$unknown_key" ] || die "$1 has a key engsys does not read: $unknown_key
+  fix its name, or delete it if engsys no longer has that feature"
+}
+
+# 프로젝트의 명령을 실행하지 않고 판정할 수 있는 것을 모두 본다. lock 은 따로 본다. upgrade 가 새
+# revision 을 적기 전에 같은 판정을 먼저 해야 하기 때문이다.
+check_contract() {
+  contract="$1/.engsys/project.yaml"
+  if [ ! -f "$contract" ]; then
+    die "no Engineering System contract in $1
+  this branch has not adopted the standard, or the adoption lives on another branch
+  adopt it:  engsys init --project $1 --detect --hooks
+  diagnose:  engsys doctor --project $1"
+  fi
+  require_unix_line_endings "$contract"
+  # 값 뒤에 붙은 주석은 값의 일부로 읽히거나, 그 줄이 여는 block 을 통째로 놓치게 한다.
+  comment_line=$(sed "s/'[^']*'//g" "$contract" | grep -nE '^ *[^ #].* #' | sed -n '1s/:.*//p')
+  [ -z "$comment_line" ] \
+    || die "$contract has a comment after a value on line $comment_line; give the comment its own line"
+  [ -f "$1/.claude/rules/engineering-system.md" ] || die "missing .claude/rules/engineering-system.md"
+  for leftover in generated-paths.txt hooks.txt reviews; do
+    [ ! -e "$1/.engsys/$leftover" ] || die "engsys no longer reads .engsys/$leftover; delete it"
+  done
+
+  require_known_keys "$contract" '' 'project|commands|documentation|vcs'
+  # 오타 난 변형은 아무 platform 에서도 실행되지 않는다. 조용히 무시하면 검사하지 않은 것을 통과시킨다.
+  require_known_keys "$contract" commands 'verify|verify-(macos|linux|windows)'
+  require_known_keys "$contract" documentation 'policy|architecture|generated|authoring|lifecycle'
+  require_known_keys "$contract" vcs 'commit|branch|merge-request|tracker'
+  require_block_entries "$contract" documentation authoring '^      - path:' \
+    'each assignment needs "      - path:" and "        type:" at that indentation'
+  require_block_entries "$contract" documentation lifecycle '^    [a-z0-9_-]+:' \
+    'each lifecycle needs "    <name>:" at that indentation'
+  require_block_entries "$contract" vcs branch '^    [a-z-]+:' \
+    'the branch block needs "    model:" at that indentation'
+  grep -Eq '^  name:[[:space:]]*[^[:space:]]' "$contract" || die "project contract has no project.name"
+  grep -Eq '^  verify:[[:space:]]*[^[:space:]]' "$contract" || die "project contract has no commands.verify"
+
+  generated_outputs=$(extract_generated_paths "$contract")
+  printf '%s\n' "$generated_outputs" | while IFS= read -r output; do
+    [ -z "$output" ] || require_relative_path "$output"
+  done
+  vcs check-settings --project "$1"
+  vcs check-tracker --project "$1"
+  if grep -q '^  authoring:' "$contract"; then docs check --project "$1"; fi
+}
+
+check_lock() {
+  lock="$1/.engsys/lock.yaml"
+  # 표준 저장소는 자기 working tree 로 자기를 판정한다. 고정할 revision 이 없다.
+  [ "$1" != "$system_root" ] || return 0
+  [ -f "$lock" ] || die "missing .engsys/lock.yaml; run engsys init or restore the lock from Git"
+  require_unix_line_endings "$lock"
+  grep -Fxq 'lock-version: 1' "$lock" || die "lock has unsupported lock-version"
+  require_known_keys "$lock" '' 'lock-version|system'
+  grep -Eq '^  repository:[[:space:]]*[^[:space:]]' "$lock" || die "lock has no system repository"
+  [ -n "$(lock_revision "$lock")" ] || die "lock has no system revision"
 }
 
 check() {
@@ -860,118 +675,56 @@ check() {
   project_dir=$(normalise_project_dir "$project_dir")
   require_worktree "$project_dir"
   [ -z "$check_revision" ] || require_tree_is_commit "$project_dir" "$check_revision" Checking
-
-  contract="$project_dir/.engsys/project.yaml"
-  lock="$project_dir/.engsys/lock.yaml"
-  generated_paths="$project_dir/.engsys/generated-paths.txt"
-  route="$project_dir/.claude/rules/engineering-system.md"
-  require_unix_line_endings "$contract" "$project_dir"
-  require_unix_line_endings "$lock" "$project_dir"
-  if [ ! -f "$contract" ]; then
-    die "no Engineering System contract in $project_dir
-  this branch has not adopted the standard, or the adoption lives on another branch
-  adopt it:  engsys init --project $project_dir --detect --hooks
-  diagnose:  engsys doctor --project $project_dir"
-  fi
-  [ -f "$lock" ] || die "missing .engsys/lock.yaml; run engsys init or restore the lock from Git"
-  [ -f "$generated_paths" ] || die "missing .engsys/generated-paths.txt; run engsys sync"
-  [ -f "$route" ] || die "missing .claude/rules/engineering-system.md"
-
-  profile=$(project_profile "$contract")
-  [ -n "$profile" ] || die "project contract has no system.profile"
-  require_profile_name "$profile"
-  # 계약 형식의 정본은 schemas/project.schema.json이다. 프로젝트에서는 dependency 없이 돌아야
-  # 하므로 additionalProperties:false를 최상위 key 검사로 근사한다.
-  unknown_key=$(top_level_keys "$contract" | grep -vxE 'system|project|commands|documentation|vcs' | sed -n '1p')
-  [ -z "$unknown_key" ] || die "project contract has an unknown top-level key: $unknown_key"
-  require_block_entries "$contract" documentation authoring '^      - path:' \
-    'each assignment needs "      - path:" and "        type:" at that indentation'
-  require_block_entries "$contract" documentation review '^      - ' \
-    'each scope needs "      - " at that indentation'
-  require_block_entries "$contract" documentation lifecycle '^    [a-z0-9_-]+:' \
-    'each lifecycle needs "    <name>:" at that indentation'
-  require_block_entries "$contract" vcs branch '^    [a-z-]+:' \
-    'the branch block needs "    model:" at that indentation'
-  grep -Eq '^  name:[[:space:]]*[^[:space:]]' "$contract" || die "project contract has no project.name"
-  grep -Eq '^  verify:[[:space:]]*[^[:space:]]' "$contract" || die "project contract has no commands.verify"
-  # 오타 난 변형은 아무 platform 에서도 실행되지 않는다. 조용히 무시하면 검사하지 않은 것을 통과시킨다.
-  unknown_key=$(sed -n '/^commands:/,/^[A-Za-z]/p' "$contract" \
-    | sed -n 's/^  \([A-Za-z0-9_-]*\):.*$/\1/p' \
-    | grep -vxE 'verify|verify-(macos|linux|windows)' | sed -n '1p')
-  [ -z "$unknown_key" ] || die "project contract has an unknown commands key: $unknown_key"
-  grep -Fq 'lock-version: 1' "$lock" || die "lock has unsupported lock-version"
-  unknown_key=$(top_level_keys "$lock" | grep -vxE 'lock-version|system|profile|packages' | sed -n '1p')
-  [ -z "$unknown_key" ] || die "lock has an unknown top-level key: $unknown_key"
-  lock_profile=$(sed -n 's/^profile:[[:space:]]*//p' "$lock" | sed -n '1p')
-  lock_profile=$(yaml_unquote "$lock_profile")
-  [ "$profile" = "$lock_profile" ] || die "lock profile does not match project profile"
-  grep -Eq '^  repository:[[:space:]]*[^[:space:]]' "$lock" || die "lock has no system repository"
-  grep -Eq '^  revision:[[:space:]]*[^[:space:]]' "$lock" || die "lock has no system revision"
-  locked_packages=$(lock_package_names "$lock")
-  [ -n "$locked_packages" ] || die "lock has no packages"
-  for package in $locked_packages; do
-    case "$package" in ''|*[!A-Za-z0-9_-]*) die "lock has invalid package name: $package" ;; esac
-    version=$(lock_package_value "$lock" "$package" version)
-    revision=$(lock_package_value "$lock" "$package" revision)
-    [ -n "$version" ] || die "lock package has no version: $package"
-    [ -n "$revision" ] || die "lock package has no revision: $package"
-  done
-
-  expected="$generated_paths.expected.$$"
-  sync_generated_paths "$project_dir" "$expected"
-  if ! cmp -s "$expected" "$generated_paths"; then
-    rm -f "$expected"
-    die "generated-paths.txt is stale; run engsys sync"
-  fi
-  rm -f "$expected"
-
-  printf '%s\n' "Engineering System adapter checks passed: $project_dir"
+  printf '%s\n' "engsys revision: $(system_revision)"
+  check_contract "$project_dir"
+  check_lock "$project_dir"
+  printf '%s\n' "engsys check passed: $project_dir"
 }
 
-sync() {
-  project_dir=$(pwd)
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --project) require_value "$@"; project_dir=$2; shift 2 ;;
-      -h|--help) usage; exit 0 ;;
-      *) die "unknown sync option: $1" ;;
-    esac
+# git 이 pre-push hook 에 주는 ref 목록에서 전송할 commit 을 꺼내 하나씩 본다. 지우는 ref 는 볼
+# commit 이 없다.
+verify_push() {
+  push_project=$1
+  push_commits=$(awk '$2 ~ /[^0]/ { print $2 }' | LC_ALL=C sort -u)
+  [ -n "$push_commits" ] || return 0
+  vcs check-branch --project "$push_project"
+  for push_commit in $push_commits; do
+    verify --project "$push_project" --revision "$push_commit"
   done
-  project_dir=$(normalise_project_dir "$project_dir")
-  require_worktree "$project_dir"
-  [ -f "$project_dir/.engsys/project.yaml" ] \
-    || die "no Engineering System contract in $project_dir; run engsys init --detect first"
-  mkdir -p "$project_dir/.engsys"
-  sync_generated_paths "$project_dir" "$project_dir/.engsys/generated-paths.txt"
-  printf '%s\n' "Synchronized generated paths: $project_dir/.engsys/generated-paths.txt"
 }
 
 verify() {
   project_dir=$(pwd)
   verify_revision=
+  push=false
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --project) require_value "$@"; project_dir=$2; shift 2 ;;
       --revision) require_value "$@"; verify_revision=$2; shift 2 ;;
+      --push) push=true; shift ;;
       -h|--help) usage; exit 0 ;;
       *) die "unknown verify option: $1" ;;
     esac
   done
   project_dir=$(normalise_project_dir "$project_dir")
+  if [ "$push" = true ]; then
+    verify_push "$project_dir"
+    return
+  fi
   # commands.verify 와 generator 는 개발 환경(untracked venv·node_modules)을 쓰므로 임의 commit 을
   # 깨끗한 worktree 로 꺼내 돌릴 수 없다. 대신 검사할 tree 가 그 commit 과 같은지 먼저 단언한다.
   # 그러지 않으면 working tree 를 검사하고 다른 commit 을 통과시킨다.
-  [ -z "$verify_revision" ] || require_tree_is_commit "$project_dir" "$verify_revision" Verifying
-  printf '%s\n' "Engineering System revision: $(system_revision)"
-
-  check --project "$project_dir"
+  if [ -n "$verify_revision" ]; then
+    check --project "$project_dir" --revision "$verify_revision"
+  else
+    check --project "$project_dir"
+  fi
 
   contract="$project_dir/.engsys/project.yaml"
   verify_platform=$(current_platform)
   verify_key=$(project_verify_key "$contract" "$verify_platform")
-  [ -n "$verify_key" ] || die "project contract has no commands.verify"
   verify_command=$(contract_command "$contract" "$verify_key")
-  printf '%s\n' "Running project verification (commands.$verify_key): $verify_command"
+  printf '%s\n' "Running commands.$verify_key: $verify_command"
   verify_status=0
   run_declared_command "$project_dir" "$verify_command" || verify_status=$?
   if [ "$verify_status" -ne 0 ]; then
@@ -985,34 +738,15 @@ verify() {
   fi
 
   generated_commands=$(extract_generated_commands "$contract" "$verify_platform")
-  if [ -n "$generated_commands" ]; then
-    printf '%s\n' "$generated_commands" | while IFS= read -r generated_command; do
-      [ -n "$generated_command" ] || continue
-      printf '%s\n' "Running generated-document verification: $generated_command"
-      run_declared_command "$project_dir" "$generated_command"
-    done
-  fi
-  if grep -q '^vcs:' "$contract"; then
-    printf '%s\n' "Running branch settings verification"
-    ENGSYS_SYSTEM_ROOT="$system_root" \
-      sh "$system_root/packages/vcs-gov/bin/branch-settings.sh" check-settings --project "$project_dir"
-  fi
-
-  if grep -q '^  authoring:' "$contract"; then
-    printf '%s\n' "Running document structure verification"
-    docs check --project "$project_dir"
-  fi
-
-  if grep -q '^  review:' "$contract"; then
-    printf '%s\n' "Running editorial review verification"
-    ENGSYS_SYSTEM_ROOT="$system_root" \
-      sh "$system_root/packages/docs-gov/bin/review-documents.sh" check --project "$project_dir"
-  fi
-
-  printf '%s\n' "Engineering System verification passed: $project_dir"
+  printf '%s\n' "$generated_commands" | while IFS= read -r generated_command; do
+    [ -n "$generated_command" ] || continue
+    printf '%s\n' "Running generated document check: $generated_command"
+    run_declared_command "$project_dir" "$generated_command"
+  done
+  printf '%s\n' "engsys verify passed: $project_dir"
 }
 
-upgrade() (
+upgrade() {
   project_dir=$(pwd)
   apply=false
   while [ "$#" -gt 0 ]; do
@@ -1024,120 +758,17 @@ upgrade() (
     esac
   done
   project_dir=$(normalise_project_dir "$project_dir")
-  check --project "$project_dir"
-
-  contract="$project_dir/.engsys/project.yaml"
   lock="$project_dir/.engsys/lock.yaml"
-  profile=$(project_profile "$contract")
-  require_profile "$profile"
-  locked_packages=$(lock_package_names "$lock")
-  target_packages=$(profile_packages "$profile")
-
-  printf '%s\n' "Engineering System upgrade plan: $project_dir"
-  printf '%s\n' "  system: $(lock_system_revision "$lock") -> $(system_revision)"
-  printf '%s\n' "  profile: $profile"
-  for package in $target_packages; do
-    target_version=$(package_version "$package")
-    target_revision=$(system_revision)
-    locked_version=$(lock_package_value "$lock" "$package" version)
-    locked_revision=$(lock_package_value "$lock" "$package" revision)
-    if [ -n "$locked_version" ]; then
-      printf '%s\n' "  $package: $locked_version@$locked_revision -> $target_version@$target_revision"
-    else
-      printf '%s\n' "  $package: added -> $target_version@$target_revision"
-    fi
-  done
-  for package in $locked_packages; do
-    if ! list_contains "$target_packages" "$package"; then
-      printf '%s\n' "  $package: removed"
-    fi
-  done
-
+  [ -f "$lock" ] || die "missing .engsys/lock.yaml; run engsys init first"
+  printf '%s\n' "engsys for $project_dir: $(lock_revision "$lock") -> $(system_revision)"
+  # 새 revision 이 이 프로젝트를 받아들일 때만 lock 을 쓴다. 실패하면 되돌릴 것이 없다.
+  check_contract "$project_dir"
   if [ "$apply" = false ]; then
-    printf '%s\n' 'No files changed. Re-run with --apply only after reviewing this plan.'
+    printf '%s\n' 'The new revision accepts this project. Nothing was written; add --apply to write the lock.'
     return
   fi
-
-  # Keep the previous lock until the new one passes every declared check. Run verify
-  # as a fresh process: testing a shell function in `if` disables its errexit behavior.
-  upgrade_lock="$project_dir/.engsys/lock.yaml"
-  upgrade_backup=$(mktemp "$project_dir/.engsys/lock.yaml.backup.XXXXXX")
-  cp -p "$upgrade_lock" "$upgrade_backup"
-  upgrade_next=
-  upgrade_complete=false
-  finish_upgrade() {
-    upgrade_status=$?
-    trap - 0 1 2 15
-    if [ "$upgrade_complete" = false ]; then
-      if ! mv -f "$upgrade_backup" "$upgrade_lock"; then
-        printf '%s\n' "engsys: could not restore lock; backup remains at $upgrade_backup" >&2
-        exit 1
-      fi
-      printf '%s\n' 'engsys: upgrade failed; restored the previous lock' >&2
-      # 계약만 바꾼 변경이 프로젝트의 native test 때문에 막히면 lock 은 옛 revision 에
-      # 남고, 그 revision 이 모르는 key 를 계약이 쓰면 일상 명령까지 멈춘다. 탈출구를
-      # 여기서 댄다. lock 을 올리지 않고 이 checkout 으로 판정하는 길이다.
-      printf '%s\n' 'engsys: to keep working at the old lock, run with ENGSYS_USE_CHECKOUT=1' >&2
-    else
-      rm -f "$upgrade_backup"
-    fi
-    [ -z "$upgrade_next" ] || rm -f "$upgrade_next"
-    exit "$upgrade_status"
-  }
-  trap finish_upgrade 0
-  trap 'exit 129' 1
-  trap 'exit 130' 2
-  trap 'exit 143' 15
-
-  upgrade_next=$(mktemp "$project_dir/.engsys/lock.yaml.next.XXXXXX")
-  cp -p "$upgrade_backup" "$upgrade_next"
-  write_lock "$project_dir" "$profile" "$upgrade_next"
-  mv -f "$upgrade_next" "$upgrade_lock"
-  if "$system_root/bin/engsys" verify --project "$project_dir"; then
-    upgrade_complete=true
-  else
-    exit "$?"
-  fi
-  printf '%s\n' "Applied Engineering System upgrade: $project_dir"
-)
-
-resolve() {
-  project_dir=$(pwd)
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --project) require_value "$@"; project_dir=$2; shift 2 ;;
-      -h|--help) usage; exit 0 ;;
-      *) die "unknown resolve option: $1" ;;
-    esac
-  done
-  project_dir=$(normalise_project_dir "$project_dir")
-  require_worktree "$project_dir"
-  resolve_locked_plugin "$project_dir"
-}
-
-claude() {
-  project_dir=$(pwd)
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --project) require_value "$@"; project_dir=$2; shift 2 ;;
-      -h|--help) usage; exit 0 ;;
-      *) break ;;
-    esac
-  done
-  project_dir=$(normalise_project_dir "$project_dir")
-  require_worktree "$project_dir"
-  command -v claude >/dev/null 2>&1 || die "Claude Code is not on PATH"
-  plugin_source=$(resolve_locked_plugin "$project_dir")
-  # 계약 판정은 lock 이 가리키는 revision 이 한다. 여기서 현재 checkout 의 parser 를 부르면
-  # 같은 계약에 engsys check 와 반대 답이 나오고, 어느 쪽이 유효한지 알 방법이 없어진다.
-  ENGSYS_PINNED=1 "$plugin_source/bin/engsys" check --project "$project_dir"
-  plugin_root=$(materialize_plugin_view "$project_dir" "$plugin_source")
-  unset ENGSYS_SYSTEM_ROOT
-  # IMPORTANT: CLAUDE_PLUGIN_ROOT·CLAUDE_PROJECT_DIR는 hook process에만 주입된다. skill이
-  # Bash로 실행하는 명령은 launcher가 export한 이 변수로만 plugin view에 닿을 수 있다.
-  export ENGSYS_PLUGIN_ROOT="$plugin_root"
-  cd "$project_dir" || die "could not enter project directory: $project_dir"
-  exec claude --plugin-dir "$plugin_root" "$@"
+  write_lock "$lock"
+  printf '%s\n' "Wrote $lock. Run the project's own tests with engsys verify."
 }
 
 shell_quote() {
@@ -1150,63 +781,30 @@ shellenv() {
 }
 
 command=${1:-help}
+# 이 목록 밖의 명령은 프로젝트를 판정한다. 그 프로젝트가 잠근 revision 이 답한다.
 case "$command" in
-  init) shift; init "$@" ;;
-  check) shift; exec_locked_revision check "$@"; check "$@" ;;
-  setup) shift; setup "$@" ;;
-  doctor) shift; doctor "$@" ;;
-  hooks) shift; hooks "$@" ;;
-  sync) shift; exec_locked_revision sync "$@"; sync "$@" ;;
-  verify) shift; exec_locked_revision verify "$@"; verify "$@" ;;
-  review)
-    shift
-    exec_locked_revision review "$@"
-    ENGSYS_SYSTEM_ROOT="$system_root" sh "$system_root/packages/docs-gov/bin/review-documents.sh" "$@"
-    ;;
-  docs) shift; exec_locked_revision docs "$@"; docs "$@" ;;
-  vcs)
-    shift
-    exec_locked_revision vcs "$@"
-    vcs_action=${1:-help}
-    case "$vcs_action" in
-      check-message)
-        shift
-        ENGSYS_SYSTEM_ROOT="$system_root" \
-          sh "$system_root/packages/vcs-gov/bin/check-commit-message.sh" "$@"
-        ;;
-      check-branch)
-        shift
-        ENGSYS_SYSTEM_ROOT="$system_root" \
-          sh "$system_root/packages/vcs-gov/bin/check-branch-name.sh" "$@"
-        ;;
-      check-merge-request)
-        shift
-        ENGSYS_SYSTEM_ROOT="$system_root" \
-          sh "$system_root/packages/vcs-gov/bin/check-merge-request.sh" "$@"
-        ;;
-      # Claude Code 가 PreToolUse 에서 부른다. 경로 대신 launcher 를 부르므로 프로젝트가
-      # 표준의 파일 위치를 알 필요가 없고, 판정도 lock 이 가리키는 revision 이 한다.
-      merge-request-hook)
-        shift
-        ENGSYS_SYSTEM_ROOT="$system_root" \
-          sh "$system_root/packages/vcs-gov/claude-code/hooks/check-merge-request.sh" "$@"
-        ;;
-      base-branch|check-settings|settings)
-        ENGSYS_SYSTEM_ROOT="$system_root" \
-          sh "$system_root/packages/vcs-gov/bin/branch-settings.sh" "$@"
-        ;;
-      tracker|check-tracker)
-        ENGSYS_SYSTEM_ROOT="$system_root" \
-          sh "$system_root/packages/vcs-gov/bin/tracker-settings.sh" "$@"
-        ;;
-      help|-h|--help) usage ;;
-      *) die "unknown vcs action: $vcs_action" ;;
-    esac
-    ;;
-  upgrade) shift; upgrade "$@" ;;
-  resolve) shift; resolve "$@" ;;
-  claude) shift; claude "$@" ;;
-  shellenv) shift; shellenv "$@" ;;
+  init|setup|doctor|upgrade|shellenv|help|-h|--help) ;;
+  *) exec_locked_revision "$@" ;;
+esac
+export ENGSYS_SYSTEM_ROOT="$system_root"
+
+vcs() {
+  vcs_action=${1:-help}
+  vcs_bin="$system_root/packages/vcs-gov/bin"
+  case "$vcs_action" in
+    check-message) shift; sh "$vcs_bin/check-commit-message.sh" "$@" ;;
+    check-branch) shift; sh "$vcs_bin/check-branch-name.sh" "$@" ;;
+    check-merge-request) shift; sh "$vcs_bin/check-merge-request.sh" "$@" ;;
+    merge-request-hook) shift; sh "$vcs_bin/merge-request-hook.sh" "$@" ;;
+    base-branch|check-settings|settings) sh "$vcs_bin/branch-settings.sh" "$@" ;;
+    tracker|check-tracker) sh "$vcs_bin/tracker-settings.sh" "$@" ;;
+    help|-h|--help) usage ;;
+    *) die "unknown vcs action: $vcs_action" ;;
+  esac
+}
+
+case "$command" in
+  init|setup|doctor|check|verify|docs|vcs|upgrade|shellenv) shift; "$command" "$@" ;;
   help|-h|--help) usage ;;
   *) die "unknown command: $command" ;;
 esac

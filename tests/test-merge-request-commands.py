@@ -9,7 +9,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 spec = importlib.util.spec_from_file_location(
-    "commands", os.path.join(ROOT, "packages/vcs-gov/claude-code/hooks/merge-request-commands.py")
+    "commands", os.path.join(ROOT, "packages/vcs-gov/bin/merge-request-commands.py")
 )
 commands = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(commands)

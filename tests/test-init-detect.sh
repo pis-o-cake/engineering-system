@@ -115,21 +115,20 @@ grep -Fq 'kept the existing .githooks/pre-push' "$temporary/result"
 grep -Fq 'left core.hooksPath as .husky' "$temporary/result"
 [ "$(git -C "$project" config --get core.hooksPath)" = .husky ]
 
-# 프로젝트가 표준을 가리키게 해서 세션마다 skill 을 설치하지 않아도 되게 한다. 이 파일은
-# 프로젝트가 commit 하므로 어떤 Claude Code 로 열든 같은 것이 붙는다.
-new_project marketplace-project
+# 세션이 여는 merge request 도 검사하도록 프로젝트의 Claude Code 설정에 hook 을 남긴다. 저장소에
+# 들어 있으므로 설치 없이 어떤 세션에서든 돈다.
+new_project session-gate-project
 printf 'check:\n\techo ok\n' >"$project/Makefile"
 init --detect
-grep -Fq 'declaring engsys@' "$temporary/result"
-grep -Fq '"enabledPlugins"' "$project/.claude/settings.json"
-grep -Fq '"extraKnownMarketplaces"' "$project/.claude/settings.json"
-if grep -Fq '__MARKETPLACE__' "$project/.claude/settings.json"; then
-  printf 'the marketplace placeholder was not filled in\n' >&2
-  exit 1
-fi
-python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$project/.claude/settings.json"
+grep -Fq 'wrote .claude/settings.json with the merge request check' "$temporary/result"
+[ -x "$project/.claude/hooks/merge-request.sh" ]
+python3 - "$project/.claude/settings.json" <<'PY'
+import json, sys
+hook = json.load(open(sys.argv[1], encoding="utf-8"))["hooks"]["PreToolUse"][0]
+assert hook["matcher"] == "Bash" and "merge-request.sh" in hook["hooks"][0]["command"], hook
+PY
 
-# 프로젝트가 이미 가진 설정은 덮지 않는다.
+# 프로젝트가 이미 가진 설정은 덮지 않고 직접 넣으라고 알린다.
 new_project owned-settings-project
 printf 'check:\n\techo ok\n' >"$project/Makefile"
 mkdir -p "$project/.claude"

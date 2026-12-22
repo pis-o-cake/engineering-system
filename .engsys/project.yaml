@@ -1,12 +1,9 @@
-system:
-  profile: 'baseline'
-
 project:
   name: 'engineering-system'
   source-of-truth:
-    system: 'system.yaml'
-    packages: 'packages/'
-    schemas: 'schemas/'
+    contract: 'schemas/'
+    rules: 'packages/'
+    command: 'bin/engsys'
 
 commands:
   verify: 'sh tests/test-all.sh'
@@ -16,11 +13,8 @@ vcs:
     subject-language: 'ko'
     subject-ending: 'noun'
     scopes:
-      - 'adapter'
       - 'design'
       - 'docs-gov'
-      - 'foundation'
-      - 'pipeline'
       - 'system'
       - 'vcs-gov'
   branch:
@@ -47,9 +41,6 @@ vcs:
 documentation:
   policy: 'packages/docs-gov/policy.yaml'
   architecture: 'docs/architecture/README.md'
-  generated:
-    - output: 'docs/generated/system-catalog.md'
-      command: 'python3 tools/generate-catalog.py --check'
   authoring:
     assign:
       - path: 'README.md'
@@ -74,11 +65,6 @@ documentation:
     deferred:
       - 'docs/design/0001-foundation.md'
       - 'docs/design/0002-document-authoring-contracts.md'
-  review:
-    scopes:
-      - 'docs'
-      - 'README.md'
-      - 'README.ko.md'
   lifecycle:
     design:
       path: 'docs/design'

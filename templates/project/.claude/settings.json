@@ -1,13 +1,15 @@
 {
-  "extraKnownMarketplaces": {
-    "__MARKETPLACE__": {
-      "source": {
-        "source": "github",
-        "repo": "__REPO__"
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/merge-request.sh\""
+          }
+        ]
       }
-    }
-  },
-  "enabledPlugins": {
-    "engsys@__MARKETPLACE__": true
+    ]
   }
 }

@@ -10,7 +10,7 @@ git -C "$test_dir" init -q
   --generated docs/generated.md 'false' >/dev/null
 cp "$test_dir/.engsys/project.yaml" "$test_dir/original.yaml"
 
-# Schema-valid mapping order must not remove the native check or hook protection.
+# Schema-valid mapping order must not remove the native check.
 python3 - "$test_dir" <<'PY'
 from pathlib import Path
 import sys
@@ -34,20 +34,13 @@ fail() {
 }
 
 python3 "$system_root/tools/validate-contract.py" --project-dir "$test_dir"
-"$system_root/bin/engsys" sync --project "$test_dir" >"$test_dir/sync.log" 2>&1 \
-  || fail 'sync rejected a reordered generated record' "$test_dir/sync.log"
-grep -Fxq 'docs/generated.md' "$test_dir/.engsys/generated-paths.txt" \
-  || fail 'sync did not record the generated output' "$test_dir/.engsys/generated-paths.txt"
+"$system_root/bin/engsys" check --project "$test_dir" >"$test_dir/check.log" 2>&1 \
+  || fail 'check rejected a reordered generated record' "$test_dir/check.log"
 if "$system_root/bin/engsys" verify --project "$test_dir" >"$test_dir/verify.log" 2>&1; then
   fail 'verify skipped a reordered generated command' "$test_dir/verify.log"
 fi
-grep -Fq 'Running generated-document verification: false' "$test_dir/verify.log" \
+grep -Fq 'Running generated document check: false' "$test_dir/verify.log" \
   || fail 'verify did not name the generated command it ran' "$test_dir/verify.log"
-denied=$(printf '%s' '{"tool_input":{"file_path":"docs/generated.md"}}' \
-  | CLAUDE_PROJECT_DIR="$test_dir" sh "$system_root/packages/docs-gov/claude-code/hooks/block-generated-edit.sh")
-printf '%s\n' "$denied" | grep -Fq '"permissionDecision": "deny"' \
-  || fail "generated output was not denied: [$denied]"
-
 # Exercise record pairing, scalar quoting and unsupported input against the CLI.
 python3 - "$system_root" "$test_dir" <<'PY'
 from pathlib import Path
@@ -75,20 +68,16 @@ write('''  generated:
       output: 'docs/second.md'
       command: 'printf ''quoted'' > second-marker'
 ''')
-assert cli('sync').returncode == 0
 assert cli('verify').returncode == 0
 assert (root / 'first-marker').read_text(encoding='utf-8') == 'checked'
 assert (root / 'second-marker').read_text(encoding='utf-8') == 'quoted'
-assert (root / '.engsys/generated-paths.txt').read_text(encoding='utf-8').splitlines() == [
-    'docs/first.md', 'docs/second.md']
 
 # Indentless YAML sequences must have the same record semantics.
 write("  generated:\n  - command: 'true'\n    output: 'docs/generated.md'\n")
-assert cli('sync').returncode == 0
 assert cli('verify').returncode == 0
-previous = (root / '.engsys/generated-paths.txt').read_bytes()
 invalid = [
     "  generated:\n    - output: 'docs/generated.md'\n",
+    "  generated:\n    - output: '../outside.md'\n      command: 'true'\n",
     "  generated:\n    - command: 'true'\n",
     "  generated:\n    - output: 'docs/generated.md'\n      command: ''\n",
     "  generated:\n    - output: 'docs/generated.md'\n      command: 'true'\n      command: 'false'\n",
@@ -98,14 +87,11 @@ invalid = [
 ]
 for block in invalid:
     write(block)
-    for command in ('sync', 'check', 'verify'):
+    for command in ('check', 'verify'):
         result = cli(command)
         assert result.returncode != 0, (command, block, result.stdout)
-    assert (root / '.engsys/generated-paths.txt').read_bytes() == previous
 
 write("  generated: []\n")
-assert cli('sync').returncode == 0
 assert cli('verify').returncode == 0
-assert (root / '.engsys/generated-paths.txt').read_bytes() == b''
 print('ok generated records retain checks and reject unsupported input')
 PY

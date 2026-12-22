@@ -1,10 +1,14 @@
 ---
 type: verification-spec
-status: active
+status: archived
 version: 1
 ---
 
 # Evaluating the effect and cost of adopting the standard
+
+Archived on 2026-12-22. [ADR 0027](../adr/0027-engsys-is-a-checker-and-nothing-else-ships-with-it.md)
+removed the review receipts this specification measures, and `tools/measure-adoption.py` with them.
+Revision `3731783` is the last one that has both.
 
 Whether the checkers work and whether the team saves time are judged separately. The former is
 judged by repeatable experiments, the latter by people's working time recorded on real changes.

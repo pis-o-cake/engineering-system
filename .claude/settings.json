@@ -1,13 +1,15 @@
 {
-  "extraKnownMarketplaces": {
-    "engineering-system": {
-      "source": {
-        "source": "github",
-        "repo": "pis-o-cake/engineering-system"
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/bin/engsys\" vcs merge-request-hook"
+          }
+        ]
       }
-    }
-  },
-  "enabledPlugins": {
-    "engsys@engineering-system": true
+    ]
   }
 }

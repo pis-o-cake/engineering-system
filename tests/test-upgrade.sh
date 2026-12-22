@@ -1,51 +1,52 @@
 #!/bin/sh
 
+# upgrade 는 새 revision 이 프로젝트를 받아들일 때만 lock 을 쓴다. 프로젝트의 명령은 실행하지 않는다.
 set -eu
+export ENGSYS_USE_CHECKOUT=1
 system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-test_dir=$(mktemp -d)
-trap 'rm -rf "$test_dir"' 0
+temporary=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
+trap 'rm -rf "$temporary"' 0
+project="$temporary/project"
+mkdir -p "$project"
+git -C "$project" init -q
+"$system_root/bin/engsys" init --project "$project" --verify 'touch native-ran' >/dev/null
+lock="$project/.engsys/lock.yaml"
+upgrade() { "$system_root/bin/engsys" upgrade --project "$project" "$@" >"$temporary/out" 2>&1; }
+fail() { printf '%s\n' "$1" >&2; cat "$temporary/out" >&2; exit 1; }
 
-git -C "$test_dir" init -q
-"$system_root/bin/engsys" init --project "$test_dir" \
-  --verify 'sh native-check.sh' \
-  --generated docs/generated.md 'sh generated-check.sh' >/dev/null
+# 앞선 표준이 쓰던 lock 이다. package 마다 version 과 revision 을 적었다.
+old=1111111111111111111111111111111111111111
+cat >"$temporary/old-lock" <<LOCK
+lock-version: 1
+system:
+  repository: github.com/pis-o-cake/engineering-system
+  revision: '$old'
+profile: 'baseline'
+packages:
+  docs-gov:
+    version: '0.1.0-draft'
+    revision: '$old'
+LOCK
+cp "$temporary/old-lock" "$lock"
+current=$(git -C "$system_root" rev-parse HEAD)
 
-# Removing a package from the old lock gives the upgrade an observable change.
-sed '/^  pipeline:$/,/^    revision:/d' "$test_dir/.engsys/lock.yaml" >"$test_dir/old-lock.yaml"
-cp "$test_dir/old-lock.yaml" "$test_dir/.engsys/lock.yaml"
-printf '%s\n' 'touch native-ran' 'exit 23' >"$test_dir/native-check.sh"
-printf '%s\n' 'touch generated-ran' 'exit 24' >"$test_dir/generated-check.sh"
+upgrade || fail 'the preview failed'
+grep -Fq "$old -> $current" "$temporary/out" || fail 'the preview must name both revisions'
+grep -Fq 'Nothing was written' "$temporary/out" || fail 'the preview must say it wrote nothing'
+cmp "$temporary/old-lock" "$lock"
 
-# Preview neither writes the lock nor invokes project-owned commands.
-"$system_root/bin/engsys" upgrade --project "$test_dir" >"$test_dir/plan.log"
-cmp "$test_dir/old-lock.yaml" "$test_dir/.engsys/lock.yaml"
-[ ! -e "$test_dir/native-ran" ]
-[ ! -e "$test_dir/generated-ran" ]
+# 새 revision 이 받아들이지 않는 계약이면 lock 을 바꾸지 않는다.
+cp "$project/.engsys/project.yaml" "$temporary/contract"
+printf "system:\n  profile: 'baseline'\n" >>"$project/.engsys/project.yaml"
+if upgrade --apply; then fail 'upgrade accepted a contract the new revision rejects'; fi
+grep -Fq 'has a key engsys does not read: system' "$temporary/out" || fail 'the reason is missing'
+cmp "$temporary/old-lock" "$lock"
+cp "$temporary/contract" "$project/.engsys/project.yaml"
 
-upgrade_status=0
-"$system_root/bin/engsys" upgrade --project "$test_dir" --apply >"$test_dir/upgrade.log" 2>&1 \
-  || upgrade_status=$?
-[ "$upgrade_status" -eq 23 ]
-[ -f "$test_dir/native-ran" ]
-[ ! -e "$test_dir/generated-ran" ]
-cmp "$test_dir/old-lock.yaml" "$test_dir/.engsys/lock.yaml"
-grep -Fq 'restored the previous lock' "$test_dir/upgrade.log"
+upgrade --apply || fail 'upgrade --apply failed'
+grep -Fxq "  revision: '$current'" "$lock" || fail 'the lock does not hold the new revision'
+if grep -Eq '^(profile|packages):' "$lock"; then fail 'the old lock fields survived'; fi
+[ ! -e "$project/native-ran" ] || fail 'upgrade ran a project command'
+"$system_root/bin/engsys" check --project "$project" >/dev/null
 
-# A generated-document failure must also roll back, after native verification.
-printf '%s\n' 'touch native-ran' 'exit 0' >"$test_dir/native-check.sh"
-upgrade_status=0
-"$system_root/bin/engsys" upgrade --project "$test_dir" --apply >"$test_dir/upgrade.log" 2>&1 \
-  || upgrade_status=$?
-[ "$upgrade_status" -eq 24 ]
-[ -f "$test_dir/generated-ran" ]
-cmp "$test_dir/old-lock.yaml" "$test_dir/.engsys/lock.yaml"
-
-# Successful verification keeps the new package set and removes transaction files.
-printf '%s\n' 'exit 0' >"$test_dir/generated-check.sh"
-"$system_root/bin/engsys" upgrade --project "$test_dir" --apply >"$test_dir/upgrade.log" 2>&1
-grep -Fq '  pipeline:' "$test_dir/.engsys/lock.yaml"
-grep -Fq 'Applied Engineering System upgrade:' "$test_dir/upgrade.log"
-for temporary in "$test_dir"/.engsys/lock.yaml.backup.* "$test_dir"/.engsys/lock.yaml.next.*; do
-  [ ! -e "$temporary" ]
-done
-printf '%s\n' 'ok upgrade verifies native and generated checks and restores failed locks'
+printf 'ok upgrade writes the lock only after the new revision accepts the project\n'

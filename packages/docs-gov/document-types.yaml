@@ -1,12 +1,6 @@
-policy:
-  name: 'docs-gov-document-types'
-  version: '0.1.0-draft'
-  criteria: 'packages/docs-gov/editorial.md'
-  design: 'docs/design/0002-document-authoring-contracts.md'
-
 # 유형마다 독자·질문, 필수 frontmatter, 필수 절을 선언한다.
 # 절은 heading 문구를 고정하지 않고 답해야 할 질문을 정규식으로 확인한다.
-# 문장의 적절성과 근거의 충분성은 문서를 읽는 편집 검토가 판정한다.
+# 문장의 적절성과 근거의 충분성은 검사하지 않는다. 쓰는 사람과 검토하는 사람이 editorial.md 로 본다.
 types:
   decision-record:
     filename: numbered

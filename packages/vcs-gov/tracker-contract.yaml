@@ -68,7 +68,7 @@ duplicate-check:
     - linked merge request
   on-match: 'add-evidence-to-existing'
 
-# 언제 등록하는가. 사람이 skill 이름을 기억해서 부르지 않아도 되게, 기존 흐름의 네 시점에 건다.
+# 언제 등록하는가. 기존 작업 흐름의 네 시점이다.
 moments:
   - key: session-start
     when: '작업을 시작할 때'

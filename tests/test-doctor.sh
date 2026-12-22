@@ -1,9 +1,9 @@
 #!/bin/sh
 
-# doctor 는 활성화와 계약 상태를 진단한다. 고칠 수 있는 문제만 실패로 센다.
+# doctor 는 활성화와 계약 상태를 진단한다. gate 는 등록 여부가 아니라 실제로 막는지로 판단한다.
 set -eu
 system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-temporary=$(mktemp -d)
+temporary=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$temporary"' 0
 project="$temporary/project"
 mkdir -p "$project"
@@ -34,7 +34,7 @@ grep -Fq 'engsys init --verify' "$temporary/result"
 grep -Fq '0 problem(s) to fix' "$temporary/result"
 
 # 계약이 없는 프로젝트에서 다른 명령을 먼저 부르면 doctor 와 init 으로 안내한다.
-for command in check sync verify; do
+for command in check verify; do
   if "$system_root/bin/engsys" "$command" --project "$project" >"$temporary/result" 2>&1; then
     printf 'Unexpected success for %s without a contract\n' "$command" >&2
     exit 1
@@ -51,17 +51,44 @@ for command in check sync verify; do
 done
 
 "$system_root/bin/engsys" init --project "$project" --verify true >/dev/null 2>&1
+cat >>"$project/.engsys/project.yaml" <<'EOF'
+
+vcs:
+  commit:
+    subject-language: 'ko'
+    subject-ending: 'noun'
+  merge-request:
+    target: 'main'
+EOF
+# hook 을 등록하지 않으면 commit 과 push 를 아무도 검사하지 않는다. 경고로 넘기지 않는다.
+expect_fail 'no commit hook' 'the commit hook let a message through that breaks the contract'
+grep -Fq 'no push hook runs engsys' "$temporary/result"
+grep -Fq "run: engsys setup --project $project" "$temporary/result"
+
+PATH="$system_root/bin:$PATH" "$system_root/bin/engsys" setup --project "$project" --yes >/dev/null
 run
 grep -Fq 'project contract and lock pass engsys check' "$temporary/result"
-grep -Fq 'profile baseline exists in this system checkout' "$temporary/result"
+grep -Fq 'the commit hook rejects a message that breaks the contract' "$temporary/result"
+grep -Fq 'the push hook runs engsys' "$temporary/result"
+grep -Fq 'the Claude Code hook rejects a merge request without a readable body' "$temporary/result"
 grep -Fq 'locked system revision is available' "$temporary/result"
+grep -Fq '0 problem(s) to fix' "$temporary/result"
 
-# 알 수 없는 profile 과 없는 revision 은 팀원의 clone 에서 실제로 막히는 상태다.
-cp "$project/.engsys/project.yaml" "$temporary/contract"
-sed 's/^  profile: .*/  profile: '"'"'nonexistent'"'"'/' "$temporary/contract" >"$project/.engsys/project.yaml"
-expect_fail 'unknown profile' 'profile is unknown in this system checkout: nonexistent'
-cp "$temporary/contract" "$project/.engsys/project.yaml"
+# 등록돼 있어도 아무것도 막지 않는 hook 은 없는 것과 같다.
+cp "$project/.githooks/commit-msg" "$temporary/commit-msg"
+printf '#!/bin/sh\nexit 0\n' >"$project/.githooks/commit-msg"
+expect_fail 'a commit hook that accepts everything' 'the commit hook let a message through'
+cp "$temporary/commit-msg" "$project/.githooks/commit-msg"
 
+cp "$project/.claude/settings.json" "$temporary/settings"
+printf '{ "enabledPlugins": { "engsys@engineering-system": true } }\n' >"$project/.claude/settings.json"
+expect_fail 'a declaration that runs nothing' 'no Claude Code hook checks merge requests'
+cp "$temporary/settings" "$project/.claude/settings.json"
+rm "$project/.claude/hooks/merge-request.sh"
+expect_fail 'a registered hook without its file' 'no Claude Code hook checks merge requests'
+cp "$system_root/templates/project/.claude/hooks/merge-request.sh" "$project/.claude/hooks/merge-request.sh"
+
+# 없는 revision 은 팀원의 clone 에서 실제로 막히는 상태다.
 cp "$project/.engsys/lock.yaml" "$temporary/lock"
 sed "s/^  revision: .*/  revision: '0000000000000000000000000000000000000000'/" "$temporary/lock" \
   >"$project/.engsys/lock.yaml"
@@ -69,9 +96,10 @@ expect_fail 'missing revision' 'locked system revision is missing locally'
 cp "$temporary/lock" "$project/.engsys/lock.yaml"
 
 # 계약이 깨지면 check 로 안내한다.
+cp "$project/.engsys/project.yaml" "$temporary/contract"
 printf 'unknown-key: 1\n' >>"$project/.engsys/project.yaml"
 expect_fail 'broken contract' 'does not pass engsys check'
 cp "$temporary/contract" "$project/.engsys/project.yaml"
 run
 
-printf 'ok doctor reports activation and contract state\n'
+printf 'ok doctor reports activation, contract state and gates that do not work\n'

@@ -27,8 +27,8 @@ verify() { "$system_root/bin/engsys" verify --project "$project" "$@" \
 # 깨끗한 tree 에서는 commit 을 판정한다.
 head=$(git -C "$project" rev-parse HEAD)
 verify --revision "$head"
-grep -Fq "Verifying commit $head" "$temporary/out"
-grep -Fq 'Engineering System revision:' "$temporary/out"
+grep -Fq "Checking commit $head" "$temporary/out"
+grep -Fq 'engsys revision:' "$temporary/out"
 
 # commit 에는 실패할 값이, working tree 에는 통과할 값이 있는 상태.
 printf 'bad\n' >"$project/value.txt"
@@ -39,7 +39,7 @@ printf 'good\n' >"$project/value.txt"
 
 # --revision 없이는 working tree 를 검사하므로 통과한다. 그것이 이 명령의 뜻이다.
 verify
-grep -Fq 'verification passed' "$temporary/out"
+grep -Fq 'engsys verify passed' "$temporary/out"
 
 # --revision 을 주면 검사 대상이 그 commit 이 아니라는 것을 먼저 잡는다.
 if verify --revision "$head"; then
@@ -83,7 +83,7 @@ grep -Fq 'the working tree is not' "$temporary/err"
 git -C "$project" checkout -q -- value.txt
 check_only --revision "$head"
 grep -Fq "Checking commit $head" "$temporary/out"
-grep -Fq 'adapter checks passed' "$temporary/out"
+grep -Fq 'engsys check passed' "$temporary/out"
 
 # checkout 하지 않은 commit 을 push 해도 생략하지 않고 실패해야 한다.
 other=$(git -C "$project" rev-parse HEAD^)

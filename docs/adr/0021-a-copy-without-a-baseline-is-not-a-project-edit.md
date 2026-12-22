@@ -1,8 +1,9 @@
 ---
 type: decision-record
 id: 0021
-status: accepted
+status: superseded
 date: 2026-09-10
+superseded-by: 0027-engsys-is-a-checker-and-nothing-else-ships-with-it.md
 ---
 
 # 0021. A copy without a baseline record is not presumed to be a project edit

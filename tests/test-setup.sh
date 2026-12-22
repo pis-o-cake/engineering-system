@@ -54,12 +54,14 @@ setup --yes
 expect '계약이 이미 있다'
 [ "$(git -C "$project" hash-object -- "$project/.engsys/project.yaml")" = "$before" ]
 
-# 프로젝트가 고친 hook 은 갱신 단계에서 덮지 않는다.
+# 프로젝트가 고친 hook 은 덮지 않는다. clone 한 사람은 등록만 새로 한다.
 printf '\n# 이 프로젝트만의 검사\n' >>"$project/.githooks/pre-push"
 edited=$(git -C "$project" hash-object -- "$project/.githooks/pre-push")
+git -C "$project" config --unset core.hooksPath
 setup --yes
 [ "$(git -C "$project" hash-object -- "$project/.githooks/pre-push")" = "$edited" ]
-expect 'pre-push: modified'
+expect 'kept the existing .githooks/pre-push'
+[ "$(git -C "$project" config --get core.hooksPath)" = .githooks ]
 
 # 시스템 저장소 자신을 대상으로 잡으면 무엇을 해야 하는지 알린다.
 if (cd "$system_root" && "$system_root/bin/engsys" setup --yes) \

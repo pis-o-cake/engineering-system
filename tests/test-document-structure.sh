@@ -3,7 +3,7 @@
 # 구조 검사가 실제 누락을 잡는지 확인한다. 문체는 판정 대상이 아니다.
 set -eu
 system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-temporary=$(mktemp -d)
+temporary=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$temporary"' 0
 project="$temporary/project"
 mkdir -p "$project/docs/reports" "$project/docs/adr" "$project/docs/external"
@@ -185,6 +185,19 @@ printf '# 외부 원문\n' >"$project/docs/external/notice.md"
 printf '# 배정 없음\n' >"$project/docs/loose.md"
 accept
 grep -Fq '1 assigned documents' "$temporary/result"
+
+# --path 는 그 문서 하나만 본다. 배정 밖 경로와 없는 파일은 오류가 아니다.
+one() { "$system_root/bin/engsys" docs check --project "$project" --path "$1" >"$temporary/result" 2>&1; }
+write_report archived ''
+if one docs/reports/2026-02-01-latency.md; then
+  printf 'Unexpected success for one incomplete document\n' >&2; exit 1
+fi
+grep -Fq 'missing required section (method)' "$temporary/result"
+one docs/loose.md
+one docs/reports/absent.md
+write_report archived "$complete_body"
+one "$report"
+grep -Fq '1 assigned documents, 0 findings' "$temporary/result"
 
 # alias 로 선언한 옛 유형 값도 받는다.
 sed 's/^type: experiment-report$/type: measurement-record/' "$report" >"$report.tmp" && mv "$report.tmp" "$report"
