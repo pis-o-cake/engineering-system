@@ -285,6 +285,19 @@ python3 -c 'import json, sys
 reply = json.load(open(sys.argv[1], encoding="utf-8"))
 assert "the body was not checked" in reply["systemMessage"] and len(reply) == 1, reply' "$temporary/out"
 
+# 요청마다 그 저장소가 잠근 revision 이 판정한다. 세션의 저장소에서 물려받은 고정이 대신하지 않는다.
+other="$temporary/other"
+mkdir -p "$other"
+cp -R "$project/.engsys" "$other/.engsys"
+git -C "$other" init -q
+sed "s/^  revision: .*/  revision: 'not a revision'/" "$project/.engsys/lock.yaml" >"$other/.engsys/lock.yaml"
+run_in "$other" 'gh pr create -F ../body.md'
+(unset ENGSYS_USE_CHECKOUT; ENGSYS_PINNED=1 ENGSYS_SYSTEM_ROOT="$system_root" \
+  sh "$system_root/packages/vcs-gov/bin/merge-request-hook.sh") \
+  <"$temporary/payload" >"$temporary/out" 2>"$temporary/err"
+grep -Fq 'unsupported lock revision: not a revision' "$temporary/out" \
+  || fail 'another repository was not judged at the revision it locked'
+
 # python3 를 쓸 수 없어도 본문을 모른 채 통과시키지 않는다.
 mkdir -p "$temporary/nopython"
 printf '#!/bin/sh\nexit 1\n' >"$temporary/nopython/python3"

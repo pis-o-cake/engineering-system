@@ -13,6 +13,7 @@ fail() { printf '%s\n' "$1" >&2; exit 1; }
 mkdir -p "$project/.claude/rules"
 git -C "$project" init -q
 printf '%s\n' 'project-owned route' >"$project/.claude/rules/engineering-system.md"
+printf '{}\n' >"$project/.claude/settings.json"
 "$system_root/bin/engsys" init \
   --project "$project" \
   --name fixture-service \
@@ -23,7 +24,7 @@ printf '%s\n' 'project-owned route' >"$project/.claude/rules/engineering-system.
   --architecture docs/architecture/README.md \
   --generated docs/architecture/data-model.md 'printf generated-verification' \
   --lifecycle design docs/design implemented \
-  --lifecycle adr docs/adr accepted
+  --lifecycle adr docs/adr accepted >"$temporary/out"
 
 contract="$project/.engsys/project.yaml"
 grep -Fq "name: 'fixture-service'" "$contract"
@@ -31,6 +32,9 @@ grep -Fq "verify: 'printf project-verification'" "$contract"
 grep -Fq "output: 'docs/architecture/data-model.md'" "$contract"
 # 프로젝트가 이미 가진 파일은 덮지 않는다.
 grep -Fxq 'project-owned route' "$project/.claude/rules/engineering-system.md"
+grep -Fxq '{}' "$project/.claude/settings.json" || fail 'init overwrote the Claude Code settings'
+grep -Fq 'kept the existing .claude/settings.json; add the PreToolUse hook' "$temporary/out" \
+  || fail 'init did not say that the merge request check is not registered'
 
 # lock 은 표준의 revision 하나만 고정한다.
 [ "$(grep -c . "$project/.engsys/lock.yaml")" = 4 ] || fail 'the lock must hold one revision and nothing else'
@@ -64,10 +68,26 @@ rejects 'a retired directory' 'engsys no longer reads .engsys/reviews; delete it
 rmdir "$project/.engsys/reviews"
 engsys check >/dev/null
 
+# lock 은 이 형식과 revision 이 있어야 lock 이다.
+lock="$project/.engsys/lock.yaml"
+cp "$lock" "$temporary/lock"
+sed 's/^lock-version: 1/lock-version: 2/' "$temporary/lock" >"$lock"
+rejects 'another lock format' 'lock has unsupported lock-version'
+sed '/^  revision:/d' "$temporary/lock" >"$lock"
+rejects 'a lock without a revision' 'lock has no system revision'
+cp "$temporary/lock" "$lock"
+
 # check 는 표준이 판정할 수 있는 것을 모두 본다. 프로젝트의 명령은 실행하지 않는다.
 sed "s/printf project-verification/exit 9/" "$temporary/contract" >"$contract"
 engsys check >/dev/null
 printf "vcs:\n  branch:\n    model: 'no-such-model'\n" >>"$contract"
 rejects 'an unknown branch model' '알 수 없는 model 이다'
+{ cat "$temporary/contract"; printf "vcs:\n  tracker:\n    provider: 'none'\n    project: 'x'\n"; } >"$contract"
+rejects 'an unknown tracker' '지원하지 않는 provider 다'
+{ cat "$temporary/contract"
+  printf "  authoring:\n    assign:\n      - path: 'docs/guide.md'\n        type: 'guide'\n"; } >"$contract"
+mkdir -p "$project/docs"
+printf '# 유형을 적지 않은 문서\n' >"$project/docs/guide.md"
+rejects 'a document without its metadata' 'docs/guide.md: '
 
 printf 'ok check judges the contract and verify also runs the project\n'

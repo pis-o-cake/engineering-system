@@ -95,6 +95,48 @@ if (cd "$project" && PATH="$system_root/bin:$PATH" /bin/sh .githooks/pre-push <"
 fi
 grep -Fq 'the working tree is not' "$temporary/err"
 
+# 여러 ref 를 한 번에 보내면 모두 판정한다. 틀린 commit 이 나중에 판정되도록 순서를 맞춘다.
+push() {
+  for commit in "$@"; do
+    printf 'refs/heads/x %s refs/heads/x 0000000000000000000000000000000000000000\n' "$commit"
+  done | "$system_root/bin/engsys" verify --push --project "$project" >"$temporary/out" 2>"$temporary/err"
+}
+printf 'good\n' >"$project/value.txt"
+git -C "$project" commit -qam 'chore: 맞는 값 commit'
+head=$(git -C "$project" rev-parse HEAD)
+push "$head"
+number=0
+later=
+until [ -n "$later" ] && [ "$(printf '%s\n' "$head" "$later" | LC_ALL=C sort | sed -n '1p')" = "$head" ]; do
+  number=$((number + 1))
+  later=$(git -C "$project" commit-tree -m "chore: 다른 commit $number" 'HEAD^^{tree}')
+done
+if push "$head" "$later"; then
+  printf 'the second commit of a push was not judged\n' >&2; exit 1
+fi
+grep -Fq "the working tree is not $later" "$temporary/err"
+
+# branch 이름은 push 할 때만 본다. commit 의 내용과 달리 다른 검사에서는 드러나지 않는다.
+cat >>"$project/.engsys/project.yaml" <<'EOF'
+vcs:
+  branch:
+    model: 'single-main'
+    roles:
+      - role: 'production'
+        branch: 'main'
+    protected:
+      - 'main'
+    naming:
+      - 'feat/*'
+EOF
+git -C "$project" commit -qam 'build: branch 이름 규칙 추가'
+head=$(git -C "$project" rev-parse HEAD)
+git -C "$project" checkout -q -b feat/named
+push "$head"
+git -C "$project" checkout -q -b unnamed
+if push "$head"; then printf 'a branch outside the declared names was pushed\n' >&2; exit 1; fi
+grep -Fq '선언한 이름 규칙에 맞지 않는다: unnamed' "$temporary/err"
+
 # 자기 레포용 hook 도 native 검사를 시작하기 전에 전송 내용의 차이를 잡는다.
 mkdir -p "$project/bin"
 cat >"$project/bin/engsys" <<EOF
@@ -102,6 +144,7 @@ cat >"$project/bin/engsys" <<EOF
 exec "$system_root/bin/engsys" "\$@"
 EOF
 chmod +x "$project/bin/engsys"
+git -C "$project" checkout -q feat/named
 if (cd "$project" && /bin/sh "$system_root/.githooks/pre-push" <"$temporary/refs") \
     >"$temporary/out" 2>"$temporary/err"; then
   printf 'the self push gate must check the pushed commit\n' >&2; exit 1
