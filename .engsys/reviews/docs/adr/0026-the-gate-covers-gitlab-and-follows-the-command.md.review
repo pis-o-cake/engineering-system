@@ -1,0 +1,16 @@
+engsys-document-review: 1
+document: docs/adr/0026-the-gate-covers-gitlab-and-follows-the-command.md
+blob: e86fcd060c265acb4d46b4d930ddf1c5f87a43fd
+decision: pass
+reviewer: claude-opus-5-6 (self-review)
+audience: Technical leads and maintainers
+purpose: Which merge request commands does the gate judge, from which file, and by whose contract?
+
+Read the whole record against the code and the previous hook.
+Each form listed under Context was run against the previous hook: glab commands, gh pr new, a request
+inside URL=$(...) and gh pr edit -b passed without a verdict; --help, -F and --body-file=<path> were
+blocked; a request after cd used the session's contract.
+The Decision items match tests/test-merge-request-commands.py and tests/test-merge-request.sh.
+The exception to ADR 0019 (an old locked revision does not block) is stated with its reason.
+Known gaps are listed as consequences: rewrites by sed -i or scripts, and sh -c, eval and xargs.
+

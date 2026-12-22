@@ -1,17 +1,14 @@
 engsys-document-review: 1
 document: README.md
-blob: 8107de1f5aeef1da85c2fc262e9f5797c8b03978
+blob: f4e58fcc61cc2ecd45971393935c4b6bbb73aed5
 decision: pass
 reviewer: claude-opus-5-6 (self-review)
 audience: Developers and reviewers who use the standard
 purpose: How to attach the standard to a project and what each command and gate checks
 
-Read the whole document. Corrected two statements that the code contradicts.
-The teammate section said the plugin's hooks call engsys on PATH and judge nothing without it. The
-document hook and the merge request hook use the engsys inside the plugin (check-document-structure.sh
-line 19, check-merge-request.sh, ADR 0025), and the merge request section of this same document already
-said so. PATH is what commit-msg and pre-push need.
-It also said that skipping both steps ends in a blocked push. Without engsys setup, core.hooksPath is
-unset and Git never calls pre-push, so the two cases are now stated separately.
+Read the whole document again after the merge request section changed.
+Added the glab command and stated when the gate reads the body file, which forms it blocks, and which
+repository's contract applies. Each statement matches ADR 0026 and the tests of the hook.
+Split the enforcement paragraph from the new text; its content is unchanged.
 Limitation: the Windows section was read but not run on Windows.
 

@@ -337,9 +337,13 @@ engsys vcs check-message .git/COMMIT_EDITMSG --project .
 ```sh
 engsys vcs check-merge-request pr-body.md --title 'fix(auth): 로그인 게이트 추가' --project .
 gh pr create --title 'fix(auth): 로그인 게이트 추가' --body-file pr-body.md
+glab mr create -t 'fix(auth): 로그인 게이트 추가' -d "$(cat pr-body.md)"
 ```
 
-- `gh pr create` 앞 판정 호출: plugin이 등록한 hook. 읽을 수 없는 inline `--body` 차단
+- `gh`·`glab`의 요청 생성·수정 앞 판정 호출: plugin이 등록한 hook
+- 차단: inline 본문, 같은 명령이 쓰는 본문 파일. 이유: 명령 실행 전에 파일을 읽어 판정
+- 적용 계약: 명령이 실행되는 저장소의 계약
+  ([ADR 0026](docs/adr/0026-the-gate-covers-gitlab-and-follows-the-command.md))
 - **강제 근거: 세션이 읽은 skill이 아니라 저장소에 든 선언** — `init`이 남긴 `.claude/settings.json`이 plugin 부착, plugin이 gate 운반
   ([ADR 0022](docs/adr/0022-a-declared-contract-needs-a-gate-not-an-instruction.md) ·
   [ADR 0025](docs/adr/0025-the-gate-travels-with-the-plugin-not-the-path.md))

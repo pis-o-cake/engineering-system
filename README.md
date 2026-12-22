@@ -382,12 +382,17 @@ written to a file and judged.
 ```sh
 engsys vcs check-merge-request pr-body.md --title 'fix(auth): 로그인 게이트 추가' --project .
 gh pr create --title 'fix(auth): 로그인 게이트 추가' --body-file pr-body.md
+glab mr create -t 'fix(auth): 로그인 게이트 추가' -d "$(cat pr-body.md)"
 ```
 
-The hook the plugin registers calls the same check before `gh pr create`. An unreadable inline
-`--body` is blocked. **What enforces this is the declaration stored in the repository, not a skill
-the session happened to read** — the `.claude/settings.json` that `init` leaves attaches the plugin,
-and that plugin carries the gate
+The hook the plugin registers calls the same check before `gh` or `glab` opens or edits a request.
+It reads the file before the command runs, so an inline body is blocked, and so is a file that the
+same command writes. The contract applied is that of the repository the command runs in
+([ADR 0026](docs/adr/0026-the-gate-covers-gitlab-and-follows-the-command.md)).
+
+**What enforces this is the declaration stored in the repository, not a skill the session happened
+to read** — the `.claude/settings.json` that `init` leaves attaches the plugin, and that plugin
+carries the gate
 ([ADR 0022](docs/adr/0022-a-declared-contract-needs-a-gate-not-an-instruction.md) ·
 [ADR 0025](docs/adr/0025-the-gate-travels-with-the-plugin-not-the-path.md)).
 The hook looks for `engsys` in the order `ENGSYS_SYSTEM_ROOT` → `CLAUDE_PLUGIN_ROOT` → PATH. It

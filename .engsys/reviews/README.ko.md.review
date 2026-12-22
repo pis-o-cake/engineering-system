@@ -1,15 +1,13 @@
 engsys-document-review: 1
 document: README.ko.md
-blob: 087fad6228976faec205d82f9a2129b96815cfbe
+blob: 5acb4837cc83d56d3cba48567290222a7f59e755
 decision: pass
 reviewer: claude-opus-5-6 (self-review)
 audience: 표준을 사용하는 개발자와 리뷰어
 purpose: 표준을 프로젝트에 붙이는 방법과 각 명령·gate 가 검사하는 것
 
-전문을 읽고 영어판과 같은 두 곳을 고쳤다.
-팀원 절은 plugin 의 hook 이 PATH 의 engsys 를 부른다고 했으나, 문서 hook 과 merge request hook 은 plugin 에
-든 engsys 를 쓴다. PATH 가 필요한 것은 commit-msg 와 pre-push 다.
-두 단계를 모두 건너뛰면 push 가 막힌다고 했으나, setup 을 건너뛰면 core.hooksPath 가 없어 Git 이 hook 을
-부르지 않는다. 두 경우를 나눠 적었다.
+merge request 절이 바뀐 뒤 전문을 다시 읽었다.
+glab 명령을 추가하고, gate 가 본문 파일을 읽는 시점과 막는 형식, 적용하는 계약이 어느 저장소의 것인지 적었다.
+영어판과 같은 내용이며 ADR 0026 과 hook 시험에 맞는다.
 한계: Windows 절은 읽기만 했고 Windows 에서 실행하지 않았다.
 
