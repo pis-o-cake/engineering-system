@@ -1,8 +1,8 @@
 """Claude Code Bash payload 에서 merge request 를 만들거나 고치는 명령을 찾아 한 줄씩 적는다.
 
 한 줄은 도구, 동작, 실행 위치, 본문, title 이고 U+001F 로 나눈다. 본문은 파일 경로다. 본문이 없으면
-빈 값, 파일이 아니면 inline, 이 명령이 그 파일을 쓰기도 하면 pending 이다. 따옴표·주석·heredoc·
-subshell 은 shell 처럼 읽는다. 그래야 이 명령을 언급만 한 글을 실행으로 오해하지 않는다.
+빈 값, 파일이 아니면 inline, 같은 명령이 그 파일을 먼저 고칠 수 있으면 pending 이다. 따옴표·주석·
+heredoc·subshell 은 shell 처럼 읽는다. 그래야 이 명령을 언급만 한 글을 실행으로 오해하지 않는다.
 """
 
 import json
@@ -21,6 +21,11 @@ TOOLS = {
 SHARED = {"--title": "title", "-t": "title", "--repo": "repo", "-R": "repo", "--help": "help", "-h": "help"}
 # 명령 이름 앞에 올 수 있는 말이다.
 LEADING = {"{", "!", "if", "then", "elif", "else", "while", "until", "do", "time", "command", "exec", "env", "export"}
+# 다른 명령을 실행하는 명령이다. 앞에 붙는 인자가 제각각이라 그 뒤에서 도구 이름을 찾는다.
+WRAPPERS = {"timeout", "gtimeout", "nohup", "nice", "sudo", "xargs", "caffeinate"}
+SHELLS = {"sh", "bash", "dash", "zsh"}
+# 파일을 읽기만 하는 명령이다. 그 밖의 명령이 언급한 본문 파일은 그 명령이 고쳤을 수 있다.
+READERS = {"cat", "head", "tail", "wc", "ls", "stat", "grep", "diff", "test", "[", "[[", "echo", "printf", "engsys"}
 ASSIGNMENT = re.compile(r"([A-Za-z_]\w*)=(.*)", re.S)
 REFERENCE = re.compile(r"\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)")
 HEREDOC = re.compile(r"<<-?[ \t]*(?:'([^'\n]+)'|\"([^\"\n]+)\"|\\?([^\s;&|()<>'\"]+))")
@@ -28,7 +33,7 @@ REDIRECT = re.compile(r"\d?>>?(.*)", re.S)
 
 
 def scan(text, index=0, nested=False):
-    """단순 명령마다 단어 목록을, subshell 의 경계마다 "(" 와 ")" 를 차례로 돌려준다."""
+    """단순 명령마다 단어 목록을, subshell 의 경계마다 "(" 와 ")" 를, heredoc 마다 ("<<", 본문) 을 돌려준다."""
     found, words, word, heredocs = [], [], None, []
 
     def end_word():
@@ -94,11 +99,12 @@ def scan(text, index=0, nested=False):
             index += 1
             # heredoc 본문은 명령이 아니라 데이터다. 이 gate 를 설명하는 커밋이 자기에게 걸린 적이 있다.
             for delimiter in heredocs:
-                line = None
+                line, start = None, index
                 while index < len(text) and line != delimiter:
                     end = text.find("\n", index)
                     end = len(text) if end < 0 else end
                     line, index = text[index:end].strip(), end + 1
+                found.append(("<<", text[start:index]))
             heredocs = []
         elif char == "(":
             end_command()
@@ -153,16 +159,31 @@ def body_file(options):
 def same_repository(repo, directory):
     """--repo 가 다른 저장소를 가리키면 이 위치의 계약은 그 요청의 계약이 아니다."""
     def path(url):
-        return re.split(r"[/:]", re.sub(r"\.git/?$", "", url.strip().lower()))[-2:]
+        return re.split(r"[/:]", re.sub(r"\.git/?$", "", url.lower()))[-2:]
 
     if not repo or "$" in repo:
         return True
-    origin = subprocess.run(["git", "-C", directory, "remote", "get-url", "origin"], capture_output=True, text=True)
-    return origin.returncode != 0 or path(repo) == path(origin.stdout)
+    # fork 에서 일하면 요청을 받는 저장소는 origin 이 아니라 다른 remote 다.
+    remotes = subprocess.run(["git", "-C", directory, "remote", "-v"], capture_output=True, text=True).stdout
+    return not remotes or path(repo) in [path(line.split()[1]) for line in remotes.splitlines()]
+
+
+def subcommand(words):
+    """도구 이름 뒤에서 하위 명령 둘과 옵션을 가른다. gh pr -R team/app create 처럼 사이에 옵션이 온다."""
+    names, options = [], []
+    while words and len(names) < 2:
+        size = 1
+        if words[0].startswith("-"):
+            size = 2 if words[0] in ("-R", "--repo") else 1
+            options += words[:size]
+        else:
+            names.append(words[0])
+        words = words[size:]
+    return names, options + words
 
 
 def requests(command, directory):
-    known, outer, written = {}, [], set()
+    known, outer, mentioned = {}, [], []
 
     def place(path):
         return os.path.normpath(os.path.join(directory, resolve(path, known)))
@@ -174,9 +195,12 @@ def requests(command, directory):
         if words == ")":
             directory, known = outer.pop()
             continue
+        if words[0] == "<<":
+            mentioned.append(words[1])
+            continue
         for word, following in zip(words, [*words[1:], ""]):
             if REDIRECT.fullmatch(word):
-                written.add(place(REDIRECT.fullmatch(word)[1] or following))
+                mentioned.append(resolve(REDIRECT.fullmatch(word)[1] or following, known))
         while words and words[0] in LEADING:
             words = words[1:]
         assigned = {}
@@ -192,18 +216,29 @@ def requests(command, directory):
             target = place(words[-1] if len(words) > 1 else "~")
             directory = target if os.path.isdir(target) else directory
             continue
+        if words[0] in WRAPPERS:
+            inner = [index for index, word in enumerate(words) if os.path.basename(word) in TOOLS]
+            words = words[inner[0]:] if inner else words
         tool = os.path.basename(words[0])
+        script = next((index for index, word in enumerate(words) if re.fullmatch(r"-[a-z]*c", word)), None)
+        if tool in SHELLS and script and len(words) > script + 1:
+            yield from requests(words[script + 1], directory)
+        if tool not in READERS and tool not in TOOLS:
+            mentioned.extend(resolve(word, known) for word in words[1:])
         group, actions, names = TOOLS.get(tool, (None, {}, {}))
-        if len(words) < 3 or words[1] != group or words[2] not in actions:
+        found, arguments = subcommand(words[1:])
+        if len(found) < 2 or found[0] != group or found[1] not in actions:
             continue
-        options = options_of(words[3:], {**names, **SHARED})
+        options = options_of(arguments, {**names, **SHARED})
         if "help" in options or not same_repository(resolve(options.get("repo", ""), known), directory):
             continue
         body = body_file(options)
         if body not in ("", "inline"):
-            # 이 명령이 쓰는 파일은 지금 없거나 옛 내용이다. 그것을 읽고 통과시키면 안 된다.
-            body = "pending" if place(body) in written else place(body)
-        yield tool, actions[words[2]], directory, body, resolve(options.get("title", ""), known)
+            # 앞에서 고칠 파일은 지금 없거나 옛 내용이다. 그것을 읽고 통과시키면 안 된다.
+            body = place(body)
+            if any(os.path.basename(body) in text for text in mentioned):
+                body = "pending"
+        yield tool, actions[found[1]], directory, body, resolve(options.get("title", ""), known)
 
 
 if __name__ == "__main__":

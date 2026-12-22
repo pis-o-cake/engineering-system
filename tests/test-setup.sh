@@ -17,6 +17,8 @@ printf 'check:\n\techo ok\n' >"$project/Makefile"
 git -C "$project" add -A
 git -C "$project" -c user.email=t@t -c user.name=t commit -qm 'chore: 기준선'
 git -C "$project" branch develop
+printf '#!/bin/sh\nexit 0\n' >"$project/.git/hooks/pre-commit"
+chmod +x "$project/.git/hooks/pre-commit"
 
 setup() { "$system_root/bin/engsys" setup --project "$project" "$@" \
   >"$temporary/out" 2>"$temporary/err"; }
@@ -47,6 +49,18 @@ expect '[8] 남은 것'
 [ -f "$project/.engsys/project.yaml" ]
 [ -x "$project/.githooks/commit-msg" ]
 [ "$(git -C "$project" config --get core.hooksPath)" = .githooks ]
+# 등록하면 .git/hooks 는 돌지 않는다. 거기에 쓰던 검사가 있으면 묻기 전에 말한다.
+warned_before() {
+  awk -v question="$1" '
+    /pre-commit stops running; move what it does to .githooks/ { warned = 1 }
+    index($0, question) { found = 1; exit warned ? 0 : 1 }
+    END { if (!found) exit 1 }
+  ' "$temporary/out" || { printf 'No warning before: %s\n' "$1" >&2; cat "$temporary/out" >&2; exit 1; }
+}
+warned_before '위 내용으로 계약과 Git hook 생성'
+# 채택을 마치면 commit 과 merge request 를 모두 검사한다. 하나만 선언하면 나머지가 말없이 빠진다.
+expect 'ok    the commit hook rejects a message that breaks the contract'
+expect 'ok    the Claude Code hook rejects a merge request without a readable body'
 
 # 다시 돌려도 계약을 새로 만들지 않는다.
 before=$(git -C "$project" hash-object -- "$project/.engsys/project.yaml")
@@ -54,12 +68,15 @@ setup --yes
 expect '계약이 이미 있다'
 [ "$(git -C "$project" hash-object -- "$project/.engsys/project.yaml")" = "$before" ]
 
-# 프로젝트가 고친 hook 은 갱신 단계에서 덮지 않는다.
+# 프로젝트가 고친 hook 은 덮지 않는다. clone 한 사람은 등록만 새로 한다.
 printf '\n# 이 프로젝트만의 검사\n' >>"$project/.githooks/pre-push"
 edited=$(git -C "$project" hash-object -- "$project/.githooks/pre-push")
+git -C "$project" config --unset core.hooksPath
 setup --yes
 [ "$(git -C "$project" hash-object -- "$project/.githooks/pre-push")" = "$edited" ]
-expect 'pre-push: modified'
+expect 'kept the existing .githooks/pre-push'
+warned_before 'core.hooksPath 를 등록'
+[ "$(git -C "$project" config --get core.hooksPath)" = .githooks ]
 
 # 시스템 저장소 자신을 대상으로 잡으면 무엇을 해야 하는지 알린다.
 if (cd "$system_root" && "$system_root/bin/engsys" setup --yes) \

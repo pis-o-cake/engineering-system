@@ -7,6 +7,8 @@ export ENGSYS_USE_CHECKOUT=1
 system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 temporary=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$temporary"' 0
+# fixture 에 등록한 hook 은 PATH 의 engsys 를 부른다.
+export PATH="$system_root/bin:$PATH"
 project="$temporary/project"
 mkdir -p "$project"
 git -C "$project" init -q
@@ -27,8 +29,8 @@ verify() { "$system_root/bin/engsys" verify --project "$project" "$@" \
 # 깨끗한 tree 에서는 commit 을 판정한다.
 head=$(git -C "$project" rev-parse HEAD)
 verify --revision "$head"
-grep -Fq "Verifying commit $head" "$temporary/out"
-grep -Fq 'Engineering System revision:' "$temporary/out"
+grep -Fq "Checking commit $head" "$temporary/out"
+grep -Fq 'engsys revision:' "$temporary/out"
 
 # commit 에는 실패할 값이, working tree 에는 통과할 값이 있는 상태.
 printf 'bad\n' >"$project/value.txt"
@@ -39,7 +41,7 @@ printf 'good\n' >"$project/value.txt"
 
 # --revision 없이는 working tree 를 검사하므로 통과한다. 그것이 이 명령의 뜻이다.
 verify
-grep -Fq 'verification passed' "$temporary/out"
+grep -Fq 'engsys verify passed' "$temporary/out"
 
 # --revision 을 주면 검사 대상이 그 commit 이 아니라는 것을 먼저 잡는다.
 if verify --revision "$head"; then
@@ -52,12 +54,21 @@ grep -Fq 'changed  value.txt' "$temporary/err"
 # 기본 pre-push 도 같은 이유로 막는다. 이것이 고치기 전 거짓 통과가 나던 경로다.
 printf 'refs/heads/main %s refs/heads/main 0000000000000000000000000000000000000000\n' "$head" \
   >"$temporary/refs"
-if (cd "$project" && PATH="$system_root/bin:$PATH" /bin/sh .githooks/pre-push <"$temporary/refs") \
-    >"$temporary/out" 2>"$temporary/err"; then
+pre_push() { (cd "$project" && /bin/sh "${1:-.githooks/pre-push}" <"$temporary/refs") \
+  >"$temporary/out" 2>"$temporary/err"; }
+if pre_push; then
   printf 'the default pre-push must refuse to judge a tree that is not the pushed commit\n' >&2
   cat "$temporary/out" "$temporary/err" >&2
   exit 1
 fi
+# 프로젝트가 더한 검사가 입력을 먼저 읽어도 engsys 가 볼 ref 는 남아 있다.
+sed 's/^# Add project checks here.*/cat >\/dev\/null/' "$project/.githooks/pre-push" >"$temporary/greedy"
+grep -Fxq 'cat >/dev/null' "$temporary/greedy"
+if pre_push "$temporary/greedy"; then
+  printf 'a project check that reads stdin must not hide the refs from engsys\n' >&2
+  exit 1
+fi
+grep -Fq 'the working tree is not' "$temporary/err"
 
 # untracked 파일도 commit 과의 차이다. 그 파일이 있어야 통과하는 검사를 걸러내지 못한다.
 git -C "$project" checkout -q -- value.txt
@@ -83,17 +94,70 @@ grep -Fq 'the working tree is not' "$temporary/err"
 git -C "$project" checkout -q -- value.txt
 check_only --revision "$head"
 grep -Fq "Checking commit $head" "$temporary/out"
-grep -Fq 'adapter checks passed' "$temporary/out"
+grep -Fq 'engsys check passed' "$temporary/out"
 
 # checkout 하지 않은 commit 을 push 해도 생략하지 않고 실패해야 한다.
 other=$(git -C "$project" rev-parse HEAD^)
 printf 'refs/heads/other %s refs/heads/other 0000000000000000000000000000000000000000\n' "$other" \
   >"$temporary/refs"
-if (cd "$project" && PATH="$system_root/bin:$PATH" /bin/sh .githooks/pre-push <"$temporary/refs") \
-    >"$temporary/out" 2>"$temporary/err"; then
+if pre_push; then
   printf 'a non-checkout commit must not skip verification\n' >&2; exit 1
 fi
 grep -Fq 'the working tree is not' "$temporary/err"
+
+# 여러 ref 를 한 번에 보내면 모두 판정한다. 틀린 commit 이 나중에 판정되도록 순서를 맞춘다.
+push_to() {
+  remote_ref=$1
+  shift
+  for commit in "$@"; do
+    printf 'refs/heads/x %s %s 0000000000000000000000000000000000000000\n' "$commit" "$remote_ref"
+  done | "$system_root/bin/engsys" verify --push --project "$project" >"$temporary/out" 2>"$temporary/err"
+}
+push() { push_to refs/heads/x "$@"; }
+printf 'good\n' >"$project/value.txt"
+git -C "$project" commit -qam 'chore: 맞는 값 commit'
+head=$(git -C "$project" rev-parse HEAD)
+push "$head"
+number=0
+later=
+until [ -n "$later" ] && [ "$(printf '%s\n' "$head" "$later" | LC_ALL=C sort | sed -n '1p')" = "$head" ]; do
+  number=$((number + 1))
+  later=$(git -C "$project" commit-tree -m "chore: 다른 commit $number" 'HEAD^^{tree}')
+done
+if push "$head" "$later"; then
+  printf 'the second commit of a push was not judged\n' >&2; exit 1
+fi
+grep -Fq "the working tree is not $later" "$temporary/err"
+
+# 볼 commit 이 없으면 검사한 것처럼 끝내지 않고 그 사실을 말한다.
+push 0000000000000000000000000000000000000000
+grep -Fq 'Git named no commit to push, so nothing was checked' "$temporary/out"
+
+# branch 이름은 push 할 때만 본다. commit 의 내용과 달리 다른 검사에서는 드러나지 않는다. 받을 쪽의
+# 이름을 보므로 지금 checkout 한 branch 가 무엇이든 결과가 같다.
+cat >>"$project/.engsys/project.yaml" <<'EOF'
+vcs:
+  branch:
+    model: 'single-main'
+    roles:
+      - role: 'production'
+        branch: 'main'
+    protected:
+      - 'main'
+    naming:
+      - 'feat/*'
+EOF
+git -C "$project" commit -qam 'build: branch 이름 규칙 추가'
+head=$(git -C "$project" rev-parse HEAD)
+git -C "$project" checkout -q -b local-only
+push_to refs/heads/feat/named "$head"
+push_to refs/heads/main "$head"
+push_to refs/tags/v1 "$head"
+git -C "$project" checkout -q -b feat/named
+if push_to refs/heads/unnamed "$head"; then
+  printf 'a branch outside the declared names was pushed\n' >&2; exit 1
+fi
+grep -Fq '선언한 이름 규칙에 맞지 않는다: unnamed' "$temporary/err"
 
 # 자기 레포용 hook 도 native 검사를 시작하기 전에 전송 내용의 차이를 잡는다.
 mkdir -p "$project/bin"
@@ -102,6 +166,7 @@ cat >"$project/bin/engsys" <<EOF
 exec "$system_root/bin/engsys" "\$@"
 EOF
 chmod +x "$project/bin/engsys"
+printf 'refs/heads/main %s refs/heads/main 0000000000000000000000000000000000000000\n' "$other" >"$temporary/refs"
 if (cd "$project" && /bin/sh "$system_root/.githooks/pre-push" <"$temporary/refs") \
     >"$temporary/out" 2>"$temporary/err"; then
   printf 'the self push gate must check the pushed commit\n' >&2; exit 1

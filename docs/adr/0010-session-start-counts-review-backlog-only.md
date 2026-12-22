@@ -1,8 +1,9 @@
 ---
 type: adr
 id: 0010
-status: accepted
+status: superseded
 date: 2026-09-09
+superseded-by: 0027-engsys-is-a-checker-and-nothing-else-ships-with-it.md
 ---
 
 # 0010. SessionStart counts only the review backlog and does not recheck structure

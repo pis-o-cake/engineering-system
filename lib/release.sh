@@ -1,0 +1,116 @@
+#!/bin/sh
+
+# Sourced by bin/engsys. Finds the engsys revision a project locked and hands the command to it.
+
+system_revision() {
+  git -C "$system_root" rev-parse HEAD 2>/dev/null || printf '%s' 'unversioned'
+}
+
+system_is_clean() {
+  [ -z "$(git -C "$system_root" status --porcelain --untracked-files=no 2>/dev/null)" ]
+}
+
+cache_root() {
+  if [ -n "${ENGSYS_CACHE_DIR:-}" ]; then
+    printf '%s' "$ENGSYS_CACHE_DIR"
+  elif [ -n "${XDG_CACHE_HOME:-}" ]; then
+    printf '%s/engineering-system' "$XDG_CACHE_HOME"
+  else
+    printf '%s/.cache/engineering-system' "$HOME"
+  fi
+}
+
+lock_revision() {
+  revision=$(sed -n '/^system:/,$s/^  revision:[[:space:]]*//p' "$1" | sed -n '1p')
+  yaml_unquote "$revision"
+}
+
+write_lock() {
+  lock_destination=$1
+  revision=$(system_revision)
+  [ "$revision" != unversioned ] \
+    || die "system checkout is not a Git repository; cannot record a lock revision"
+  # 검증은 working tree로 돌지만 lock은 commit만 가리킬 수 있다. 어긋남을 조용히 넘기지 않는다.
+  system_is_clean || printf '%s\n' \
+    "engsys: warning: system checkout has uncommitted changes; the lock records committed revision $revision" >&2
+  {
+    printf '%s\n' 'lock-version: 1' 'system:' \
+      '  repository: github.com/pis-o-cake/engineering-system'
+    printf '  revision: '; yaml_quote "$revision"; printf '\n'
+  } >"$lock_destination"
+}
+
+# 잠긴 revision 의 깨끗한 checkout 을 준비하고 그 위치를 답한다. 준비하지 못하면 실패한다.
+locked_release() {
+  revision=$1
+  case "$revision" in
+    ''|*[!A-Za-z0-9._-]*) die "unsupported lock revision: $revision" ;;
+  esac
+
+  if [ "$(system_revision)" = "$revision" ] && system_is_clean; then
+    printf '%s\n' "$system_root"
+    return
+  fi
+
+  cache_dir="$(cache_root)/releases/$revision"
+  if [ -d "$cache_dir" ]; then
+    # 경로를 열지 못한 것과 담긴 revision 이 다른 것은 다른 문제다. 하나로 뭉치면 멀쩡한
+    # cache 를 고치라고 안내하게 되고, 실제 원인(환경이 경로를 가림)은 끝까지 안 보인다.
+    cached_revision=$(git -C "$cache_dir" rev-parse HEAD 2>/dev/null) \
+      || die "could not read the cached revision; git could not open $cache_dir"
+    [ "$cached_revision" = "$revision" ] || die "cached revision is invalid: $cache_dir"
+    [ -z "$(git -C "$cache_dir" status --porcelain --untracked-files=no 2>/dev/null)" ] \
+      || die "cached revision has local changes: $cache_dir"
+    printf '%s\n' "$cache_dir"
+    return
+  fi
+
+  if ! git -C "$system_root" cat-file -e "$revision^{commit}" 2>/dev/null; then
+    git -C "$system_root" fetch --quiet origin
+  fi
+  git -C "$system_root" cat-file -e "$revision^{commit}" 2>/dev/null \
+    || die "locked revision is unavailable from origin: $revision"
+  mkdir -p "$(cache_root)/releases"
+  # cache 를 지워도 Git 은 그 자리를 등록해 둔다. --force 는 없어진 자리를 다시 쓰게 한다.
+  git -C "$system_root" worktree add --quiet --force --detach "$cache_dir" "$revision" \
+    || die "could not prepare cached revision: $revision"
+  printf '%s\n' "$cache_dir"
+}
+
+project_from_arguments() {
+  argument_project=$(pwd)
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --project)
+        if [ "$#" -ge 2 ]; then argument_project=$2; shift 2; else shift; fi
+        ;;
+      *) shift ;;
+    esac
+  done
+  printf '%s' "$argument_project"
+}
+
+# 프로젝트가 고정한 revision 으로 실행을 넘긴다. PATH 의 engsys 는 실행기이고, 판정하는 코드는
+# 언제나 그 프로젝트의 lock 이 가리키는 release 에서 온다. 그러지 않으면 같은 프로젝트를 검사한
+# 결과가 개발자마다 달라진다.
+exec_locked_revision() {
+  # 재귀 방지, 개발용 탈출구, 그리고 이 레포 자신은 자기 working tree 로 돈다.
+  [ -z "$pinned" ] || return 0
+  [ -z "${ENGSYS_USE_CHECKOUT:-}" ] || return 0
+
+  locked_project=$(project_from_arguments "$@")
+  [ -d "$locked_project" ] || return 0
+  locked_project=$(CDPATH= cd -- "$locked_project" && pwd -P)
+  [ "$locked_project" != "$system_root" ] || return 0
+  [ -f "$locked_project/.engsys/lock.yaml" ] || return 0
+  require_unix_line_endings "$locked_project/.engsys/lock.yaml"
+  locked_revision=$(lock_revision "$locked_project/.engsys/lock.yaml")
+  [ -n "$locked_revision" ] || return 0
+
+  locked_root=$(locked_release "$locked_revision") \
+    || die "locked revision $locked_revision could not be prepared; fetch it or repair the cache before retrying"
+  [ "$locked_root" != "$system_root" ] || return 0
+  [ -x "$locked_root/bin/engsys" ] \
+    || die "locked revision $locked_revision has no executable bin/engsys"
+  ENGSYS_PINNED=1 exec "$locked_root/bin/engsys" "$@"
+}

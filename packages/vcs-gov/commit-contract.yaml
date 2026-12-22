@@ -61,7 +61,7 @@ subject-ending-noun:
     - '은 것'
 
 # imperative 에는 forbidden 목록을 두지 않는다. 접미사로 English 의 mood 를 판정하면
-# 'shared' 가 'ed' 로 끝나 정상 subject 가 막힌다. 판정은 skill 과 사람이 한다.
+# 'shared' 가 'ed' 로 끝나 정상 subject 가 막힌다. 판정은 사람이 한다.
 subject-ending-imperative:
   guidance: 'use the imperative mood in the subject — Add, Fix, Change, Remove'
 

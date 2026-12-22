@@ -1,8 +1,9 @@
 ---
 type: adr
 id: 0009
-status: accepted
+status: superseded
 date: 2026-09-08
+superseded-by: 0027-engsys-is-a-checker-and-nothing-else-ships-with-it.md
 ---
 
 # 0009. The document structure check moves to write time and its result goes back to Claude

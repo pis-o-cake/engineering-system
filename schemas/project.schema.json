@@ -3,18 +3,9 @@
   "$id": "https://github.com/pis-o-cake/engineering-system/schemas/project.schema.json",
   "title": "Engineering System project contract",
   "type": "object",
-  "required": ["system", "project", "commands"],
+  "required": ["project", "commands"],
   "additionalProperties": false,
   "properties": {
-    "system": {
-      "type": "object",
-      "required": ["profile"],
-      "additionalProperties": false,
-      "properties": {
-        "profile": {"type": "string", "minLength": 1},
-        "package-config": {"type": "object"}
-      }
-    },
     "project": {
       "type": "object",
       "required": ["name"],
@@ -165,18 +156,6 @@
             },
             "deferred": {"type": "array", "items": {"type": "string", "minLength": 1}},
             "exempt": {"type": "array", "items": {"type": "string", "minLength": 1}}
-          }
-        },
-        "review": {
-          "type": "object",
-          "required": ["scopes"],
-          "additionalProperties": false,
-          "properties": {
-            "scopes": {
-              "type": "array",
-              "minItems": 1,
-              "items": {"type": "string", "minLength": 1}
-            }
           }
         },
         "lifecycle": {

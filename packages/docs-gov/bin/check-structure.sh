@@ -5,7 +5,7 @@
 # The project contract assigns paths to types. This checker verifies what a machine can
 # verify: a declared type that matches the assignment, the status vocabulary, required
 # metadata, declared reference targets, a leading summary, and the required sections.
-# It does not grade prose or judge whether evidence is sufficient; the editorial review does.
+# It does not grade prose or judge whether evidence is sufficient; a person reading it does.
 #
 # Frozen records keep their original section order, so only presence is required. Paths the
 # project lists as deferred keep metadata and reference checks without section checks.
@@ -17,11 +17,10 @@ usage() {
 Usage:
   engsys docs check [--project <directory>] [--path <document>]
 
-  --path checks one document and skips the contract check. An unassigned path is not an
-  error: it exits quietly so an editor hook can run on every write.
+  --path checks one document and skips the contract check. An unassigned path is not an error.
 
-Types come from the locked docs-gov package. Path assignments, deferrals, and exemptions
-come from documentation.authoring in the project contract.
+Types come from packages/docs-gov/document-types.yaml at the locked revision. Path assignments,
+deferrals, and exemptions come from documentation.authoring in the project contract.
 EOF
 }
 
@@ -36,7 +35,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-system_root=${ENGSYS_SYSTEM_ROOT:?ENGSYS_SYSTEM_ROOT is not set}
+system_root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 types_file="$system_root/packages/docs-gov/document-types.yaml"
 [ -f "$types_file" ] || fail "document type contract is missing: $types_file"
 [ -d "$project" ] || fail "project does not exist: $project"
@@ -145,11 +144,8 @@ done <"$work/assign"
 # 이미 오류로 잡는다.
 stale_assignments=false
 [ "$existing_assignments" -gt 0 ] || stale_assignments=true
-if [ -f "$project/.engsys/generated-paths.txt" ]; then
-  cp "$project/.engsys/generated-paths.txt" "$work/generated"
-else
-  : >"$work/generated"
-fi
+awk -v requested=output -f "$system_root/lib/generated-documents.awk" "$project/.engsys/project.yaml" \
+  >"$work/generated"
 
 set_glob() {
   case "$1" in
@@ -270,7 +266,8 @@ else
 fi
 
 while IFS= read -r path; do
-  case "$path" in .engsys/*) continue ;; *.md|*.html) ;; *) continue ;; esac
+  # engsys 가 두는 파일은 프로젝트가 배정할 문서가 아니다.
+  case "$path" in .engsys/*|.claude/rules/engineering-system.md) continue ;; *.md|*.html) ;; *) continue ;; esac
   grep -Fxq -- "$path" "$work/generated" && continue
   if listed "$path" "$work/exempt"; then
     exempt_count=$((exempt_count + 1))

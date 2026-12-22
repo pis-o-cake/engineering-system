@@ -9,7 +9,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 spec = importlib.util.spec_from_file_location(
-    "commands", os.path.join(ROOT, "packages/vcs-gov/claude-code/hooks/merge-request-commands.py")
+    "commands", os.path.join(ROOT, "packages/vcs-gov/bin/merge-request-commands.py")
 )
 commands = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(commands)
@@ -41,6 +41,10 @@ CASES = [
     ("URL=$(gh pr create -F b.md)", ["gh create . b.md "]),
     ('echo "$(gh pr create -F b.md)"', ["gh create . b.md "]),
     ("if ! gh pr create -F b.md; then exit 1; fi", ["gh create . b.md "]),
+    ("timeout 60 gh pr create -F b.md", ["gh create . b.md "]),
+    ("sudo -u me /opt/bin/gh pr create -F b.md", ["gh create . b.md "]),
+    ("timeout 60 ls", []),
+    ("bash -lc 'cd sub; gh pr create -F b.md'", ["gh create sub sub/b.md "]),
     ("gh pr \\\n  create --title T \\\n  --body-file b.md", ["gh create . b.md T"]),
     ('echo "먼저; gh pr create --body x" # && gh pr create --body x', []),
     ("git commit -F - <<MSG\nfeat: x\n\ngh pr create --body x\nMSG", []),
@@ -53,6 +57,11 @@ CASES = [
     ("F=b.md\ncat >\"$F\" <<EOF\n## 요약\nEOF\ngh pr create -F ./b.md", ["gh create . pending "]),
     ("echo x >> b.md && glab mr create -d \"$(cat b.md)\"", ["glab create . pending "]),
     ("gh pr create -F b.md > out.txt 2>&1", ["gh create . b.md "]),
+    ("cp a.md b.md && gh pr create -F b.md", ["gh create . pending "]),
+    ('F=b.md; ./make.sh --out="$F"; gh pr create -F b.md', ["gh create . pending "]),
+    ("python3 - <<'PY'\nopen('b.md', 'w')\nPY\ngh pr create -F b.md", ["gh create . pending "]),
+    ("cat b.md; engsys vcs check-merge-request b.md && gh pr create -F b.md", ["gh create . b.md "]),
+    ("git push -u origin feat/x && gh pr create -F b.md", ["gh create . b.md "]),
     # 명령이 실행되는 위치를 따라간다. subshell 안의 cd 는 밖에 남지 않는다.
     ("cd sub && gh pr create -F b.md", ["gh create sub sub/b.md "]),
     ("(cd sub && ls); gh pr create -F b.md", ["gh create . b.md "]),
@@ -62,6 +71,10 @@ CASES = [
     ("gh pr create -R team/app -F b.md", ["gh create . b.md "]),
     ("glab mr create --repo https://git.example.com/team/app.git -f", ["glab create .  "]),
     ("glab mr create -R team/other -d x", []),
+    ("gh pr -R team/app create -F b.md", ["gh create . b.md "]),
+    ("gh pr --repo=team/other create -F b.md", []),
+    # fork 에서 일하면 요청을 받는 저장소는 origin 이 아닌 remote 다.
+    ("gh pr create -R main/app -F b.md", ["gh create . b.md "]),
     ('R=team/other; gh pr create --repo "$R" -b x', []),
 ]
 
@@ -72,7 +85,8 @@ class MergeRequestCommands(unittest.TestCase):
             root = os.path.realpath(root)
             os.mkdir(os.path.join(root, "sub"))
             subprocess.run(["git", "init", "-q", root], check=True)
-            subprocess.run(["git", "-C", root, "remote", "add", "origin", "git@git.example.com:team/app.git"], check=True)
+            for name, url in ("origin", "git@git.example.com:team/app.git"), ("upstream", "https://git.example.com/main/app"):
+                subprocess.run(["git", "-C", root, "remote", "add", name, url], check=True)
             for command, expected in CASES:
                 with self.subTest(command=command):
                     found = []

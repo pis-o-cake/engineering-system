@@ -1,8 +1,9 @@
 ---
 type: adr
 id: 0005
-status: accepted
+status: superseded
 date: 2026-09-08
+superseded-by: 0027-engsys-is-a-checker-and-nothing-else-ships-with-it.md
 ---
 
 # 0005. Documents get editorial review one at a time, and missing reviews are blocked by Git checks

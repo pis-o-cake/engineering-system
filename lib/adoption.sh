@@ -1,55 +1,7 @@
 #!/bin/sh
 
-# Sourced by bin/engsys; shared runtime helpers and system_root are supplied by the entrypoint.
-
-hook_names() { printf '%s\n' commit-msg pre-push; }
-hook_record() { printf '%s/.engsys/hooks.txt' "$1"; }
-
-hook_recorded() {
-  hook_record_file=$(hook_record "$1")
-  [ -f "$hook_record_file" ] || return 0
-  awk -v name="$2" -v column="$3" '$1 == name { print $column; exit }' "$hook_record_file"
-}
-
-hook_state() {
-  hook_project=$1
-  hook_name=$2
-  hook_template="$system_root/templates/project/.githooks/$hook_name"
-  hook_installed="$hook_project/.githooks/$hook_name"
-  [ -f "$hook_template" ] || { printf 'unknown'; return; }
-  [ -f "$hook_installed" ] || { printf 'missing'; return; }
-  template_hash=$(git hash-object -- "$hook_template")
-  installed_hash=$(git hash-object -- "$hook_installed")
-  [ "$installed_hash" != "$template_hash" ] || { printf 'current'; return; }
-
-  recorded_template=$(hook_recorded "$hook_project" "$hook_name" 2)
-  recorded_installed=$(hook_recorded "$hook_project" "$hook_name" 3)
-  # 기준 기록이 없으면 사본이 갈라진 이유를 알 수 없다. 프로젝트가 고쳤다고 단정하면
-  # template 이 움직인 경우에도 같은 문장이 나와 읽는 사람이 원인을 반대로 잡는다.
-  [ -n "$recorded_installed" ] || { printf 'unrecorded'; return; }
-  [ "$installed_hash" = "$recorded_installed" ] || { printf 'modified'; return; }
-  [ "$recorded_template" != "$template_hash" ] || { printf 'owned'; return; }
-  [ "$recorded_installed" = "$recorded_template" ] || { printf 'modified'; return; }
-  printf 'outdated'
-}
-
-record_hook_baseline() {
-  hook_project=$1
-  hook_name=$2
-  hook_template_hash=$3
-  hook_installed_hash=$4
-  hook_record_file=$(hook_record "$hook_project")
-  mkdir -p "$(dirname "$hook_record_file")"
-  if [ -f "$hook_record_file" ]; then
-    awk -v name="$hook_name" '$1 != name' "$hook_record_file" >"$hook_record_file.next"
-  else
-    : >"$hook_record_file.next"
-  fi
-  printf '%s\t%s\t%s\n' "$hook_name" "$hook_template_hash" "$hook_installed_hash" \
-    >>"$hook_record_file.next"
-  LC_ALL=C sort -o "$hook_record_file.next" "$hook_record_file.next"
-  mv -f "$hook_record_file.next" "$hook_record_file"
-}
+# Sourced by bin/engsys, which supplies system_root and the shared helpers. Holds the commands a
+# person runs while adopting the standard: setup and doctor.
 
 # core.hooksPath 는 .git/config 에 있어 commit 되지 않는다. hook 파일을 받은 팀원도 이것을
 # 세우지 않으면 git 이 그 파일을 부르지 않는다. 게이트가 통째로 사라지는 지점이다.
@@ -57,6 +9,7 @@ register_hooks_path() {
   hooks_dir=$1
   current_hooks_path=$(git -C "$hooks_dir" config --get core.hooksPath 2>/dev/null || true)
   if [ -z "$current_hooks_path" ]; then
+    replaced_hooks "$hooks_dir"
     git -C "$hooks_dir" config core.hooksPath .githooks
     printf 'registered core.hooksPath .githooks\n'
   elif [ "$current_hooks_path" = .githooks ]; then
@@ -67,102 +20,16 @@ register_hooks_path() {
   fi
 }
 
-hooks() {
-  project_dir=$(pwd)
-  hooks_action=${1:-status}
-  case "$hooks_action" in
-    status|update) shift ;;
-    -h|--help) usage; exit 0 ;;
-    *) die "unknown hooks action: $hooks_action" ;;
-  esac
-  hooks_force=false
-  hooks_adopt=false
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --project) require_value "$@"; project_dir=$2; shift 2 ;;
-      --force) hooks_force=true; shift ;;
-      --adopt) hooks_adopt=true; shift ;;
-      -h|--help) usage; exit 0 ;;
-      *) die "unknown hooks option: $1" ;;
-    esac
+# core.hooksPath 를 세우면 Git 은 .git/hooks 를 더 이상 보지 않는다. 거기서 돌던 검사가 말없이 사라진다.
+replaced_hooks() (
+  cd "$1" || exit 1
+  [ -z "$(git config --get core.hooksPath 2>/dev/null)" ] || exit 0
+  for replaced_hook in "$(git rev-parse --git-path hooks)"/*; do
+    case "$replaced_hook" in *.sample) continue ;; esac
+    [ ! -x "$replaced_hook" ] || [ ! -f "$replaced_hook" ] \
+      || printf '%s stops running; move what it does to .githooks/\n' "$replaced_hook"
   done
-  project_dir=$(normalise_project_dir "$project_dir")
-  require_worktree "$project_dir"
-  hooks_pending=0
-
-  for hook_name in $(hook_names); do
-    state=$(hook_state "$project_dir" "$hook_name")
-    template="$system_root/templates/project/.githooks/$hook_name"
-    installed="$project_dir/.githooks/$hook_name"
-    # --adopt 는 사본을 그대로 두고 현재 template 을 확인한 것으로만 기록한다.
-    if [ "$hooks_action" = update ] && [ "$hooks_adopt" = true ] \
-      && [ "$state" != missing ] && [ "$state" != current ] && [ "$state" != unknown ]; then
-      record_hook_baseline "$project_dir" "$hook_name" "$(git hash-object -- "$template")" \
-        "$(git hash-object -- "$installed")"
-      printf 'adopted  %s — 현재 사본을 유지한다. 이후 template이 바뀔 때 다시 알린다\n' "$hook_name"
-      continue
-    fi
-    install_hook() {
-      mkdir -p "$project_dir/.githooks"
-      cp "$template" "$installed"
-      chmod +x "$installed"
-      hook_new_hash=$(git hash-object -- "$template")
-      record_hook_baseline "$project_dir" "$hook_name" "$hook_new_hash" "$hook_new_hash"
-    }
-    case "$state" in
-      current) printf 'ok       %s는 현재 template과 같다\n' "$hook_name" ;;
-      owned) printf 'ok       %s는 프로젝트가 소유한 사본이다. 현재 template을 확인한 상태다\n' "$hook_name" ;;
-      missing)
-        if [ "$hooks_action" = update ]; then
-          install_hook
-          printf 'wrote    %s\n' "$hook_name"
-        else
-          printf 'missing  %s — engsys hooks update로 설치한다\n' "$hook_name"
-          hooks_pending=$((hooks_pending + 1))
-        fi
-        ;;
-      outdated)
-        if [ "$hooks_action" = update ]; then
-          install_hook
-          printf 'updated  %s\n' "$hook_name"
-        else
-          printf 'outdated %s — 사본을 고치지 않았고 template이 바뀌었다. engsys hooks update로 갱신한다\n' "$hook_name"
-          hooks_pending=$((hooks_pending + 1))
-        fi
-        ;;
-      modified)
-        if [ "$hooks_action" = update ] && [ "$hooks_force" = true ]; then
-          install_hook
-          printf 'replaced %s — 프로젝트의 수정을 버렸다\n' "$hook_name"
-        else
-          printf 'modified %s — 프로젝트가 고친 사본이다. 갱신하면 그 수정이 사라진다\n' "$hook_name"
-          printf '         차이: diff %s %s\n' "$installed" "$template"
-          printf '         갱신: engsys hooks update --force · 유지: engsys hooks update --adopt\n'
-          hooks_pending=$((hooks_pending + 1))
-        fi
-        ;;
-      unrecorded)
-        if [ "$hooks_action" = update ] && [ "$hooks_force" = true ]; then
-          install_hook
-          printf 'replaced %s — 기준 기록이 없던 사본을 template으로 덮었다\n' "$hook_name"
-        else
-          printf 'unrecorded %s — 사본이 template과 다르지만 기준 기록이 없다. 프로젝트가 고친 것인지 template이 바뀐 것인지 engsys는 모른다\n' "$hook_name"
-          printf '         차이: diff %s %s\n' "$installed" "$template"
-          printf '         차이가 프로젝트의 것이면: engsys hooks update --adopt\n'
-          printf '         차이가 template의 것이면: engsys hooks update --force\n'
-          hooks_pending=$((hooks_pending + 1))
-        fi
-        ;;
-      *) printf 'unknown  %s — template이 이 revision에 없다\n' "$hook_name" ;;
-    esac
-  done
-
-  if [ "$hooks_action" = update ]; then
-    register_hooks_path "$project_dir"
-    return 0
-  fi
-  [ "$hooks_pending" -eq 0 ] || return 1
-}
+)
 
 # 채택은 여러 단계이고 각 단계가 무엇을 바꾸는지 사람이 보고 넘어가야 한다. 다른 명령은
 # 비대화형으로 남기고, 이 명령만 단계마다 확인하고 실행한 뒤 다시 검사한다.
@@ -252,8 +119,6 @@ setup_body() {
   else
     setup_warn 'python3 없음 — UTF-8 로케일의 wc 로 떨어진다. 동작은 한다'
   fi
-  command -v claude >/dev/null 2>&1 && setup_ok 'Claude Code' \
-    || setup_warn 'Claude Code 없음 — engsys claude 만 못 쓴다'
 
   setup_say '시스템 checkout'
   revision=$(system_revision)
@@ -299,24 +164,17 @@ setup_body() {
   fi
 
   setup_say 'Git hook'
-  for hook_name in $(hook_names); do
-    setup_note "$hook_name: $(hook_state "$project_dir" "$hook_name")"
-  done
-  if "$system_root/bin/engsys" hooks status --project "$project_dir" >/dev/null 2>&1; then
-    setup_ok '사본이 현재 template 과 맞다'
-  elif setup_ask 'hook 설치·갱신 (고친 사본은 건드리지 않는다)'; then
-    "$system_root/bin/engsys" hooks update --project "$project_dir" \
-      || setup_warn 'hook 갱신이 끝나지 않았다. 위 출력을 보고 직접 처리한다'
-  fi
   hooks_path=$(git -C "$project_dir" config --get core.hooksPath 2>/dev/null || true)
-  if [ -n "$hooks_path" ]; then
+  if [ -n "$hooks_path" ] && [ -f "$project_dir/$hooks_path/commit-msg" ] \
+      && [ -f "$project_dir/$hooks_path/pre-push" ]; then
     setup_ok "core.hooksPath = $hooks_path"
   else
-    setup_note 'core.hooksPath 가 없다. 이 설정은 commit 되지 않으므로 clone 한 사람마다 세운다'
-    if setup_ask 'core.hooksPath 를 .githooks 로 설정'; then
-      register_hooks_path "$project_dir"
+    setup_note 'core.hooksPath 는 commit 되지 않으므로 clone 한 사람마다 등록한다'
+    replaced_hooks "$project_dir" | sed 's/^/    warn /'
+    if setup_ask '없는 hook 파일을 쓰고 core.hooksPath 를 등록 (있는 파일은 그대로 둔다)'; then
+      write_project_hook "$project_dir"
     else
-      setup_warn '건너뛴다. hook 파일이 있어도 git 이 부르지 않는다'
+      setup_warn '건너뛴다. 등록하지 않으면 commit 과 push 를 아무도 검사하지 않는다'
     fi
   fi
 
@@ -347,11 +205,8 @@ setup_body() {
   grep -q '^  authoring:' "$project_dir/.engsys/project.yaml" 2>/dev/null \
     && setup_ok '문서 유형 배정이 선언돼 있다' \
     || setup_note '문서 유형 배정이 없다. 문서를 만들 때 documentation.authoring 에 경로를 배정한다'
-  grep -q '^  review:' "$project_dir/.engsys/project.yaml" 2>/dev/null \
-    && setup_ok '편집 검토 범위가 선언돼 있다' \
-    || setup_note '편집 검토 범위가 없다. 실제로 검토한 문서부터 documentation.review.scopes 에 넣는다'
-  setup_note '.engsys/ 와 .githooks/ 를 commit 한다. 그래야 팀원이 같은 계약을 받는다'
-  setup_note '팀원은 각자 install.sh 를 돌리고 engsys hooks update 로 hook 을 켠다'
+  setup_note '.engsys/, .githooks/, .claude/, .gitattributes 를 commit 한다. 그래야 팀원이 같은 계약을 받는다'
+  setup_note '팀원은 각자 install.sh 를 돌리고 이 프로젝트에서 engsys setup 을 실행한다'
   printf '\n%s\n' '상태는 언제든 engsys doctor 로 다시 본다.'
 }
 
@@ -359,7 +214,7 @@ doctor_report() {
   case "$1" in
     ok) printf 'ok    %s\n' "$2" ;;
     warn) printf 'warn  %s\n' "$2" ;;
-    fail) printf 'FAIL  %s\n' "$2" >&2 ;;
+    fail) printf 'FAIL  %s\n' "$2" >&2; failures=$((failures + 1)) ;;
   esac
   [ -z "${3:-}" ] || case "$1" in
     fail) printf '      %s\n' "$3" >&2 ;;
@@ -367,11 +222,86 @@ doctor_report() {
   esac
 }
 
+doctor_finish() {
+  printf '\n%s\n' "$failures problem(s) to fix"
+  [ "$failures" -eq 0 ] || exit 1
+  exit 0
+}
+
 same_file() {
   [ -e "$1" ] && [ -e "$2" ] || return 1
   first=$(CDPATH= cd -- "$(dirname "$1")" && pwd -P)/$(basename "$1")
   second=$(CDPATH= cd -- "$(dirname "$2")" && pwd -P)/$(basename "$2")
   [ "$first" = "$second" ]
+}
+
+# 등록됐다는 사실만으로 막는다고 하지 않는다. 계약을 어긴 입력을 실제로 넣어 본다. 선언만 확인하던
+# 때에는 한 번도 돌지 않은 검사를 정상이라고 보고했다.
+commit_gate_works() {
+  probe=$(mktemp)
+  printf 'engsys doctor probe\n' >"$probe"
+  probe_code=0
+  probe_output=$(cd "$1" && hook=$(git rev-parse --git-path hooks/commit-msg) && [ -x "$hook" ] \
+    && "$hook" "$probe" 2>&1) || probe_code=$?
+  rm -f "$probe"
+  [ "$probe_code" -ne 0 ] || return 1
+  # 프로젝트의 검사가 먼저 거절했으면 engsys 는 아직 답하지 않았다. 그때는 부르기라도 하는지 본다.
+  case "$probe_output" in *commit-contract.yaml*) return 0 ;; esac
+  hook_calls_engsys "$1" commit-msg
+}
+
+hook_calls_engsys() (
+  cd "$1" || exit 1
+  hook=$(git rev-parse --git-path "hooks/$2")
+  [ -x "$hook" ] || exit 1
+  # husky 는 Git 이 부르는 _/pre-push 를 만들고, 그 파일이 한 단계 위의 pre-push 를 부른다.
+  case "$hook" in */_/*) hook="${hook%/_/*}/$2" ;; esac
+  grep -v '^[[:space:]]*#' "$hook" | grep -q engsys
+)
+
+# hook 이 막지 못하는 이유마다 고칠 곳이 다르다. setup 은 이미 있는 파일을 고치지 않는다.
+hook_fix() (
+  cd "$1" || exit 1
+  hook=$(git rev-parse --git-path "hooks/$2")
+  if [ -z "$(git config --get core.hooksPath 2>/dev/null)" ] \
+      || { [ ! -e "$hook" ] && [ "$(git config --get core.hooksPath)" = .githooks ]; }; then
+    printf 'run: engsys setup --project %s' "$1"
+  elif [ ! -e "$hook" ]; then
+    printf 'create %s that runs: %s' "$hook" "$3"
+  elif [ ! -x "$hook" ]; then
+    printf 'Git skips a hook that is not executable: chmod +x %s, and commit the change' "$hook"
+  else
+    printf 'let %s run: %s' "$hook" "$3"
+  fi
+)
+
+# 설정에서 merge request 검사를 부르는 명령을 꺼낸다. 한 줄에 다른 key 가 이어져도 문자열의 끝을 지킨다.
+session_gate_command() {
+  awk '
+    { text = text $0 "\n" }
+    END {
+      while (match(text, /"command"[ \t\n]*:[ \t\n]*"/)) {
+        text = substr(text, RSTART + RLENGTH)
+        command = ""
+        while (text != "" && (character = substr(text, 1, 1)) != "\"") {
+          if (character == "\\") { text = substr(text, 2); character = substr(text, 1, 1) }
+          command = command character
+          text = substr(text, 2)
+        }
+        if (command ~ /merge-request/) { print command; exit }
+      }
+    }
+  ' "$1"
+}
+
+session_gate_works() {
+  [ -f "$1/.claude/settings.json" ] || return 1
+  gate=$(session_gate_command "$1/.claude/settings.json")
+  [ -n "$gate" ] || return 1
+  # hook 은 PATH 에서 engsys 를 찾는다. CI 처럼 PATH 에 두지 않고 부른 경우에도 지금 도는 것으로 본다.
+  printf '{"cwd":"%s","tool_input":{"command":"gh pr create --body probe"}}' "$1" \
+    | (cd "$1" && CLAUDE_PROJECT_DIR="$1" PATH="$system_root/bin:$PATH" sh -c "$gate") 2>/dev/null \
+    | grep -Fq '"permissionDecision":"deny"'
 }
 
 doctor() {
@@ -391,7 +321,6 @@ doctor() {
   if [ "$revision" = unversioned ]; then
     doctor_report fail 'system checkout is not a Git repository' \
       "clone the system repository again; a lock cannot record a revision from $system_root"
-    failures=$((failures + 1))
   else
     doctor_report ok "system checkout revision $revision"
     system_is_clean || doctor_report warn 'system checkout has uncommitted changes' \
@@ -402,7 +331,6 @@ doctor() {
   if [ -z "$resolved" ]; then
     doctor_report fail 'engsys is not on PATH' \
       "add this line to your shell profile: eval \"\$($system_root/bin/engsys shellenv)\""
-    failures=$((failures + 1))
   elif same_file "$resolved" "$system_root/bin/engsys"; then
     doctor_report ok "engsys on PATH: $resolved"
   else
@@ -410,30 +338,11 @@ doctor() {
       "this run used $system_root/bin/engsys"
   fi
 
-  if command -v claude >/dev/null 2>&1; then
-    doctor_report ok 'Claude Code is on PATH'
-  else
-    doctor_report warn 'Claude Code is not on PATH' \
-      'engsys claude needs it; every other command works without it'
-  fi
-
-  if [ -d "$system_root/.githooks" ]; then
-    hooks_path=$(git -C "$system_root" config --get core.hooksPath 2>/dev/null || true)
-    if [ "$hooks_path" = .githooks ]; then
-      doctor_report ok 'system push gate is registered'
-    else
-      doctor_report warn 'system push gate is not registered' \
-        "run: git -C $system_root config core.hooksPath .githooks"
-    fi
-  fi
-
   printf '\n%s\n' "Project: $project_dir"
   if [ ! -f "$project_dir/.engsys/project.yaml" ]; then
     doctor_report warn 'project has not adopted Engineering System' \
       'run: engsys init --verify <native verify command>'
-    printf '\n%s\n' "$failures problem(s) to fix"
-    [ "$failures" -eq 0 ] || exit 1
-    return
+    doctor_finish
   fi
 
   if "$system_root/bin/engsys" check --project "$project_dir" >/dev/null 2>&1; then
@@ -441,65 +350,38 @@ doctor() {
   else
     doctor_report fail 'project contract or lock does not pass engsys check' \
       "run: engsys check --project $project_dir"
-    failures=$((failures + 1))
   fi
-
-  if [ "$project_dir" != "$system_root" ]; then
-    # 이 선언이 있으면 팀원은 clone 하고 열기만 해도 skill 과 hook 을 받는다. 없으면 각자
-    # 세션을 어떻게 열었는지에 따라 결과가 달라진다.
-    if grep -q '"enabledPlugins"' "$project_dir/.claude/settings.json" 2>/dev/null; then
-      doctor_report ok 'project declares the Engineering System plugin for any Claude Code session'
-      # 선언된 hook 은 engsys 를 PATH 에서 찾는다. plugin 은 배선을 나르고 판정하는 코드는
-      # 나르지 않으므로, PATH 가 비면 붙어 있어도 아무것도 판정하지 않는다.
-      if command -v engsys >/dev/null 2>&1; then
-        doctor_report ok 'the declared hooks can reach engsys on PATH'
-      else
-        doctor_report fail 'the declared hooks cannot reach engsys; the plugin carries no checker' \
-          'run: install.sh in the system checkout, then open a new shell'
-        failures=$((failures + 1))
-      fi
-    else
-      doctor_report warn 'project does not declare the Engineering System plugin' \
-        "run: engsys init --project $project_dir, or copy templates/project/.claude/settings.json"
-    fi
-    project_hooks=$(git -C "$project_dir" config --get core.hooksPath 2>/dev/null || true)
-    if [ "$project_hooks" = .githooks ] && [ -f "$project_dir/.githooks/pre-push" ]; then
-      doctor_report ok 'project push gate is registered'
-    else
-      doctor_report warn 'project push gate is not registered' \
-        "run: engsys init --hooks, or point core.hooksPath at your own gate"
-    fi
-  fi
-
-  for hook_name in $(hook_names); do
-    case "$(hook_state "$project_dir" "$hook_name")" in
-      current|owned|unknown) ;;
-      missing) doctor_report warn "project hook is not installed: $hook_name" \
-        "run: engsys hooks update --project $project_dir" ;;
-      outdated) doctor_report warn "project hook is older than the template: $hook_name" \
-        "run: engsys hooks update --project $project_dir" ;;
-      modified) doctor_report warn "project hook differs from the template: $hook_name" \
-        "the project owns it; engsys hooks status shows the options" ;;
-      unrecorded) doctor_report warn "project hook differs from the template with no baseline: $hook_name" \
-        "run: engsys hooks status --project $project_dir" ;;
-    esac
-  done
 
   contract="$project_dir/.engsys/project.yaml"
-  lock="$project_dir/.engsys/lock.yaml"
-  profile=$(project_profile "$contract")
-  if [ -f "$system_root/profiles/$profile.yaml" ]; then
-    doctor_report ok "profile $profile exists in this system checkout"
+  if ! grep -q '^  commit:' "$contract"; then
+    doctor_report warn 'the contract declares no vcs.commit, so commit messages are not checked'
+  elif commit_gate_works "$project_dir"; then
+    doctor_report ok 'the commit hook rejects a message that breaks the contract'
   else
-    doctor_report fail "profile is unknown in this system checkout: $profile" \
-      'the project needs a system revision that declares this profile'
-    failures=$((failures + 1))
+    doctor_report fail 'the commit hook let a message through that breaks the contract' \
+      "$(hook_fix "$project_dir" commit-msg 'engsys vcs check-message "$1"')"
+  fi
+  if hook_calls_engsys "$project_dir" pre-push; then
+    doctor_report ok 'the push hook runs engsys'
+  else
+    doctor_report fail 'no push hook runs engsys' \
+      "$(hook_fix "$project_dir" pre-push 'engsys verify --push, with the refs from its stdin')"
+  fi
+  if ! grep -q '^  merge-request:' "$contract"; then
+    doctor_report warn 'the contract declares no vcs.merge-request, so merge requests are not checked'
+  elif session_gate_works "$project_dir"; then
+    doctor_report ok 'the Claude Code hook rejects a merge request without a readable body'
+  else
+    doctor_report fail 'no Claude Code hook checks merge requests' \
+      "add the hook in $system_root/templates/project/.claude to $project_dir/.claude"
   fi
 
-  locked=$(lock_system_revision "$lock")
+  # 표준 저장소는 자기를 고정하지 않으므로 lock 이 없다.
+  [ "$project_dir" != "$system_root" ] || doctor_finish
+  lock="$project_dir/.engsys/lock.yaml"
+  locked=$(lock_revision "$lock")
   if [ -z "$locked" ]; then
     doctor_report fail 'lock has no system revision' 'run: engsys upgrade --apply'
-    failures=$((failures + 1))
   elif git -C "$system_root" cat-file -e "$locked^{commit}" 2>/dev/null; then
     doctor_report ok "locked system revision is available: $locked"
     if git -C "$system_root" merge-base --is-ancestor "$locked" origin/main 2>/dev/null; then
@@ -516,12 +398,6 @@ doctor() {
   else
     doctor_report fail "locked system revision is missing locally: $locked" \
       "run: git -C $system_root fetch origin"
-    failures=$((failures + 1))
   fi
-
-  printf '\n%s\n' "$failures problem(s) to fix"
-  [ "$failures" -eq 0 ] || exit 1
+  doctor_finish
 }
-
-# 선언한 block 이 파싱되지 않으면 검사는 조용히 0건으로 통과한다. 들여쓰기를 잘못 쓴 계약이
-# 그대로 gate 를 지나가는 것을 막기 위해, 선언했는데 내용이 없는 경우를 오류로 본다.

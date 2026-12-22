@@ -1,8 +1,9 @@
 ---
 type: adr
 id: 0015
-status: accepted
+status: superseded
 date: 2026-09-09
+superseded-by: 0027-engsys-is-a-checker-and-nothing-else-ships-with-it.md
 ---
 
 # 0015. Hooks copied into a project are diagnosed, not overwritten

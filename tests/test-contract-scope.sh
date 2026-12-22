@@ -28,15 +28,18 @@ new_project bad-assign '  authoring:' '    assign:' '    - path: '"'"'docs'"'"''
   '      type: '"'"'guide'"'"''
 reject 'assign at the wrong indentation' 'documentation.authoring is declared but no entry was read'
 
-new_project bad-review '  review:' '    scopes:' '    - '"'"'docs'"'"''
-reject 'scopes at the wrong indentation' 'documentation.review is declared but no entry was read'
-
 new_project bad-vcs 'vcs:' '  branch:' '  model: '"'"'single-main'"'"''
-reject 'branch fields at the wrong indentation' 'vcs.branch is declared but no entry was read'
+reject 'branch fields at the wrong indentation' 'has a key engsys does not read: vcs.model'
 
-# 올바른 선언은 통과한다.
-new_project good '  authoring:' '    assign:' '      - path: '"'"'docs'"'"'' \
-  '        type: '"'"'guide'"'"'' '  review:' '    scopes:' '      - '"'"'docs'"'"''
+# 여는 줄 끝에 주석이 붙으면 그 block 의 항목을 하나도 읽지 못한다.
+new_project trailing-comment 'vcs:' '  branch:' '    model: '"'"'single-main'"'"'' \
+  '    roles:' '      - role: '"'"'production'"'"'' '        branch: '"'"'main'"'"'' \
+  '    naming:  # 허용하는 이름' '      - '"'"'feat/*'"'"''
+reject 'a comment after a key' 'has a comment after a value on line'
+
+# 올바른 선언은 통과한다. 따로 쓴 주석과 따옴표 안의 # 은 주석이 붙은 값이 아니다.
+new_project good '  # 문서' '  policy: '"'"'docs/a # b.md'"'"'' '  authoring:' '    assign:' '      - path: '"'"'docs'"'"'' \
+  '        type: '"'"'guide'"'"''
 "$system_root/bin/engsys" check --project "$project" >/dev/null
 
 # 검사 범위 표시: 배정·유예·제외·미배정을 함께 센다.

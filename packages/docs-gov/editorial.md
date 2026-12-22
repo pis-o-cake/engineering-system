@@ -60,10 +60,8 @@ were not measured.
 ## Completion conditions
 
 Read each written or revised document to the end, one at a time, and edit it against the criteria
-above. For the final content, record the reader, the question, concrete review findings and the
-body hash. If an unresolved contradiction or an unsupported conclusion remains, do not record a
-pass. Do not edit the bodies of generated documents or external originals directly.
+above. If an unresolved contradiction or an unsupported conclusion remains, the document is not
+finished. Do not edit the bodies of generated documents or external originals directly.
 
-Missing reviews and changes after review are checked by the native gate. This check does not prove
-the quality of the writing or the reviewer's independence. Responsibility for approving reports and
-judging facts stays with the existing reviewers.
+No command judges these criteria. `engsys docs check` covers metadata, required sections and
+reference targets; the author and the reviewer of the change judge the rest.

@@ -58,13 +58,19 @@ trap system_untouched 0
 trap 'exit 130' 2
 trap 'exit 143' 15
 
+# fixture 의 hook 이 개발자가 PATH 에 둔 engsys 를 부르면 시험이 다른 코드를 본다. 시험이 자기 PATH 를
+# 정하지 않은 곳은 여기서 실패한다.
+mkdir "$guard/bin"
+printf '#!/bin/sh\nprintf "a test ran the engsys on PATH instead of this checkout\\n" >&2\nexit 1\n' >"$guard/bin/engsys"
+chmod +x "$guard/bin/engsys"
+export PATH="$guard/bin:$PATH"
+
 {
   for test_file in "$test_root"/test-*.sh; do
     [ "$test_file" = "$test_root/test-all.sh" ] || printf 'sh tests/%s\n' "${test_file##*/}"
   done
   for test_file in "$test_root"/test-*.py; do printf 'python3 tests/%s\n' "${test_file##*/}"; done
-  printf '%s\n' 'python3 tools/check-documentation.py' 'bin/engsys docs check --project .' \
-    'bin/engsys review check --project .'
+  printf '%s\n' 'python3 tools/check-documentation.py'
 } >"$guard/checks"
 : >"$guard/finished"
 total=$(wc -l <"$guard/checks" | tr -d ' ')

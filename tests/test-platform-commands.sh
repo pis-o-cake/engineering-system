@@ -18,7 +18,7 @@ engsys() { ENGSYS_USE_CHECKOUT=1 "$system_root/bin/engsys" "$@"; }
 
 # 변형이 없으면 기본 선언을 쓴다.
 engsys verify --project "$project" >"$temporary/out" 2>&1
-grep -Fq 'commands.verify)' "$temporary/out"
+grep -Fq 'Running commands.verify:' "$temporary/out"
 grep -Fq 'base-verify' "$temporary/out"
 
 # 이 platform 의 변형이 있으면 그것이 기본 선언을 대체한다.
@@ -27,7 +27,7 @@ awk -v key="  verify-$platform: 'printf variant-verify\\\\n'" \
   '{ print } /^  verify:/ { print key }' "$contract" >"$temporary/contract"
 cp "$temporary/contract" "$contract"
 engsys verify --project "$project" >"$temporary/out" 2>&1
-grep -Fq "commands.verify-$platform)" "$temporary/out"
+grep -Fq "Running commands.verify-$platform:" "$temporary/out"
 grep -Fq 'variant-verify' "$temporary/out"
 if grep -Fq 'base-verify' "$temporary/out"; then
   printf 'the platform variant must replace the base command, not run beside it\n' >&2
@@ -41,7 +41,7 @@ awk -v key="  verify-$other: 'printf other-verify\\\\n'" \
   '{ print } /^  verify:/ { print key }' "$contract" | grep -v "verify-$platform:" >"$temporary/contract"
 cp "$temporary/contract" "$contract"
 engsys verify --project "$project" >"$temporary/out" 2>&1
-grep -Fq 'commands.verify)' "$temporary/out"
+grep -Fq 'Running commands.verify:' "$temporary/out"
 if grep -Fq 'other-verify' "$temporary/out"; then
   printf 'a variant for another platform must not run here\n' >&2
   exit 1
@@ -54,7 +54,7 @@ if engsys check --project "$project" >"$temporary/out" 2>&1; then
   printf 'check must refuse an unknown commands key\n' >&2
   exit 1
 fi
-grep -Fq 'unknown commands key: verify-win' "$temporary/out"
+grep -Fq 'has a key engsys does not read: commands.verify-win' "$temporary/out"
 
 # 기본 선언이 이 platform 에서 실행되지 않으면 해법을 실패 지점에서 알려 준다.
 # verify-windows 라는 답이 표준 안에 있는데 shell 의 127 만 흘리면 아무도 찾지 못한다.

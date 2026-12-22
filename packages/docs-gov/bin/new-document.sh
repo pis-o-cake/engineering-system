@@ -36,7 +36,7 @@ done
 [ -n "$slug" ] || fail 'give a slug, for example cache-strategy'
 case "$slug" in *[!a-z0-9-]*) fail "slug uses lowercase letters, digits and hyphens: $slug" ;; esac
 
-system_root=${ENGSYS_SYSTEM_ROOT:?ENGSYS_SYSTEM_ROOT is not set}
+system_root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 contract="$system_root/packages/docs-gov/document-types.yaml"
 [ -f "$contract" ] || fail "document type contract is missing: $contract"
 [ -d "$project" ] || fail "project does not exist: $project"

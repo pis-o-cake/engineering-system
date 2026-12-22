@@ -4,131 +4,117 @@
 # 실행한 개발자의 checkout 이 결과를 바꾸면 팀에서 같은 판정을 얻을 수 없다.
 set -eu
 source_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-unset ENGSYS_USE_CHECKOUT ENGSYS_PINNED ENGSYS_SYSTEM_ROOT
+unset ENGSYS_USE_CHECKOUT ENGSYS_PINNED
 temporary=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$temporary"' 0
-# 실제 checkout 을 고치지 않고 현재 구현을 깨끗한 fixture revision 으로 만든다.
+fail() { printf '%s\n' "$1" >&2; cat "$temporary/out" "$temporary/err" >&2; exit 1; }
+
+# 실제 checkout 을 고치지 않고 현재 구현을 깨끗한 fixture revision 으로 만든다. 앞선 revision 하나를
+# 먼저 두어, 어느 revision 이 답했는지 usage 의 문구로 가린다.
 system_root="$temporary/system"
-# Windows 는 임시 디렉터리 사이의 hardlink 를 만들지 못한다.
-git clone -q --local --no-hardlinks "$source_root" "$system_root"
+mkdir "$system_root"
 (cd "$source_root" && tar --exclude=.git -cf - .) | (cd "$system_root" && tar -xf -)
+git -C "$system_root" init -q
 git -C "$system_root" config user.name 'Pinned Fixture'
 git -C "$system_root" config user.email 'fixture@example.test'
+git -C "$system_root" config core.hooksPath /dev/null
+cp "$system_root/bin/engsys" "$temporary/current"
+# 앞선 revision 은 세션 hook 의 명령도 모른다.
+sed -e 's/check-message <file>/check-message <earlier>/' -e 's/^    merge-request-hook) /    not-yet) /' \
+  "$temporary/current" >"$system_root/bin/engsys"
 git -C "$system_root" add -A
-git -C "$system_root" -c core.hooksPath=/dev/null commit -q --allow-empty -m 'test: pinned fixture'
+git -C "$system_root" commit -q -m 'test: earlier revision'
+earlier=$(git -C "$system_root" rev-parse HEAD)
+cat "$temporary/current" >"$system_root/bin/engsys"
+git -C "$system_root" commit -qam 'test: current revision'
+revision=$(git -C "$system_root" rev-parse HEAD)
+
 project="$temporary/project"
 mkdir -p "$project"
 git -C "$project" init -q
 "$system_root/bin/engsys" init --project "$project" --verify true >/dev/null 2>&1
-
+lock="$project/.engsys/lock.yaml"
 run() { ENGSYS_CACHE_DIR="$temporary/cache" "$system_root/bin/engsys" "$@" \
   >"$temporary/out" 2>"$temporary/err"; }
+pin() { sed "s/^  revision: .*/  revision: '$1'/" "$lock" >"$temporary/lock" && cp "$temporary/lock" "$lock"; }
 
-# clean checkout 과 lock 이 같으면 그대로 돈다.
+# 깨끗한 checkout 과 lock 이 같으면 그대로 돈다.
 run vcs --help --project "$project"
-grep -Fq 'check-message' "$temporary/out"
+grep -Fq 'check-message <file>' "$temporary/out" || fail 'the current revision did not answer'
+[ ! -d "$temporary/cache" ] || fail 'a matching clean checkout needs no cached copy'
 
-cp "$temporary/out" "$temporary/clean-help"
-# HEAD 가 같아도 수정된 usage 가 실행되면 안 된다.
-sed 's/check-message/dirty-check-message/g' "$system_root/bin/engsys" >"$temporary/dirty"
-cat "$temporary/dirty" >"$system_root/bin/engsys"
+# lock 이 앞선 revision 을 가리키면 그 revision 이 답한다.
+pin "$earlier"
 run vcs --help --project "$project"
-cmp "$temporary/clean-help" "$temporary/out"
-revision=$(git -C "$system_root" rev-parse HEAD)
+grep -Fq 'check-message <earlier>' "$temporary/out" || fail 'the locked revision did not answer'
+run verify --project "$project"
+grep -Fxq "engsys revision: $earlier" "$temporary/out" || fail 'verify ran another revision'
+# 올리는 명령은 새 revision 으로 판정한다. 옛 revision 이 새 hook 을 모른다고 거절하면 올릴 수 없다.
+cp "$project/.engsys/project.yaml" "$temporary/contract"
+printf "vcs:\n  merge-request:\n    target: 'main'\n" >>"$project/.engsys/project.yaml"
+if run doctor --project "$project"; then fail 'doctor missed a hook the locked revision cannot run'; fi
+grep -Fq 'no Claude Code hook checks merge requests' "$temporary/err" || fail 'doctor did not name the hook'
+run upgrade --project "$project"
+grep -Fq "$earlier -> $revision" "$temporary/out" || fail 'upgrade did not name both revisions'
+cp "$temporary/contract" "$project/.engsys/project.yaml"
+# 개발용 탈출구는 이 checkout 으로 되돌린다.
+(export ENGSYS_USE_CHECKOUT=1; run vcs --help --project "$project")
+grep -Fq 'check-message <file>' "$temporary/out" || fail 'ENGSYS_USE_CHECKOUT did not use this checkout'
+
+# 이 checkout 이 모르는 명령은 잠긴 revision 에 물어본다. 새 명령을 더해도 개발자마다 checkout 을
+# 올릴 필요가 없다.
+git -C "$system_root" checkout -q "$earlier"
+awk '/^  init[|]setup[|]doctor[|]check[|]/ { print "  added) echo added command ;;" } { print }' \
+  "$temporary/current" >"$system_root/bin/engsys"
+git -C "$system_root" commit -qam 'test: revision with another command'
+added=$(git -C "$system_root" rev-parse HEAD)
+git -C "$system_root" checkout -q "$revision"
+if run added --project "$project"; then fail 'an unknown command succeeded'; fi
+grep -Fq 'unknown command: added' "$temporary/err" || fail 'the unknown command was not named'
+pin "$added"
+run added --project "$project"
+grep -Fxq 'added command' "$temporary/out" || fail 'the locked revision did not get its own command'
+pin "$revision"
+
+# HEAD 가 같아도 고친 checkout 이 답하면 안 된다. 잠긴 내용을 cache 에서 꺼내 쓴다.
+sed 's/check-message <file>/check-message <edited>/' "$temporary/current" >"$system_root/bin/engsys"
+run vcs --help --project "$project"
+grep -Fq 'check-message <file>' "$temporary/out" || fail 'an edited checkout answered for the locked revision'
 cached="$temporary/cache/releases/$revision"
-[ -d "$cached" ]
+[ -d "$cached" ] || fail 'the locked revision was not unpacked'
+
+# cache 는 지워도 되는 파일이다. Git 이 그 자리를 아직 기억해도 다시 꺼낸다.
+mv "$cached" "$temporary/removed"
+run vcs --help --project "$project" || fail 'a deleted cache was not unpacked again'
+grep -Fq 'check-message <file>' "$temporary/out" || fail 'the unpacked revision did not answer'
+
 # 손상된 cache 를 현재 checkout 으로 대체해 성공시키지 않는다.
 printf '\n# modified cache\n' >>"$cached/bin/engsys"
-if run verify --project "$project"; then
-  printf 'a modified cache must fail verification\n' >&2; exit 1
-fi
-grep -Fq 'could not be prepared' "$temporary/err"
+if run verify --project "$project"; then fail 'a modified cache must fail verification'; fi
+grep -Fq 'could not be prepared' "$temporary/err" || fail 'the damaged cache was not reported'
 git -C "$cached" checkout -q -- bin/engsys
-
-# engsys claude 도 계약을 lock 이 가리키는 revision 으로 판정한다. 현재 checkout 의 parser 를
-# 쓰면 같은 계약에 engsys check 와 반대 답을 내고, 어느 쪽이 유효한지 알 방법이 없어진다.
-mkdir -p "$temporary/fake-bin"
-printf '#!/bin/sh\nprintf "claude ran\\n"\n' >"$temporary/fake-bin/claude"
-chmod +x "$temporary/fake-bin/claude"
-# checkout 의 check 만 무조건 통과하게 바꿔 두 판정을 갈라 놓는다. 판정이 갈리지 않으면
-# 어느 경로로 돌았는지 이 검사가 구분하지 못한다.
-awk '{ print } /^check\(\) \{$/ && !done { print "  printf \"checkout check passed\\n\"; return 0"; done = 1 }' \
-  "$system_root/bin/engsys" >"$temporary/lenient"
-cat "$temporary/lenient" >"$system_root/bin/engsys"
-grep -Fq 'checkout check passed' "$system_root/bin/engsys"
-# lock 이 가리키는 revision 은 이 key 를 모른다.
-awk '{ print } /^  verify:/ { print "  verify-win: \047true\047" }' \
-  "$project/.engsys/project.yaml" >"$temporary/contract"
-cp "$temporary/contract" "$project/.engsys/project.yaml"
-
-if PATH="$temporary/fake-bin:$PATH" ENGSYS_CACHE_DIR="$temporary/cache" \
-    "$system_root/bin/engsys" claude --project "$project" >"$temporary/out" 2>&1; then
-  printf 'engsys claude must judge the contract at the locked revision\n' >&2
-  cat "$temporary/out" >&2
-  exit 1
-fi
-grep -Fq 'unknown commands key: verify-win' "$temporary/out"
-if grep -Fq 'claude ran' "$temporary/out"; then
-  printf 'engsys claude started Claude Code despite a rejected contract\n' >&2
-  exit 1
-fi
 
 # 경로를 열지 못한 것과 담긴 revision 이 다른 것은 다른 문제다. 하나로 뭉치면 멀쩡한 cache 를
 # 지우라고 안내하게 되고, 실제 원인(환경이 경로를 가림)은 끝까지 보이지 않는다.
 mv "$cached/.git" "$temporary/cache-git"
 printf 'not a worktree link\n' >"$cached/.git"
-if run check --project "$project"; then
-  printf 'an unreadable cache must fail the check\n' >&2; exit 1
-fi
-grep -Fq 'could not read the cached revision' "$temporary/err"
+if run check --project "$project"; then fail 'an unreadable cache must fail the check'; fi
+grep -Fq 'could not read the cached revision' "$temporary/err" || fail 'the unreadable path was not reported'
 if grep -Fq 'cached revision is invalid' "$temporary/err"; then
-  printf 'an unreadable path must not be reported as a wrong revision\n' >&2; exit 1
+  fail 'an unreadable path must not be reported as a wrong revision'
 fi
 mv -f "$temporary/cache-git" "$cached/.git"
-
 git -C "$system_root" checkout -q -- bin/engsys
 
-# lock 을 vcs-gov 이전 commit 으로 내리면 그 revision 의 engsys 가 돈다.
-adding=$(git -C "$system_root" log --diff-filter=A --format=%H -- packages/vcs-gov/package.yaml \
-  | tail -1)
-before_vcs=$(git -C "$system_root" rev-parse --verify "$adding^" 2>/dev/null || true)
-if [ -n "$before_vcs" ]; then
-  sed "s/^\(  *\)revision: .*/\1revision: '$before_vcs'/" "$project/.engsys/lock.yaml" \
-    >"$temporary/lock" && cp "$temporary/lock" "$project/.engsys/lock.yaml"
-
-  if run vcs --help --project "$project"; then
-    printf 'A revision without vcs-gov must not answer the vcs command\n' >&2
-    cat "$temporary/out" "$temporary/err" >&2
-    exit 1
-  fi
-  grep -Fq 'unknown command: vcs' "$temporary/err"
-
-  # 그 revision 에도 있는 명령은 정상으로 끝난다.
-  run check --project "$project"
-  grep -Fq 'adapter checks passed' "$temporary/out"
-
-  # 개발용 탈출구는 이 checkout 으로 되돌린다.
-  ENGSYS_USE_CHECKOUT=1 ENGSYS_CACHE_DIR="$temporary/cache" \
-    "$system_root/bin/engsys" vcs --help --project "$project" >"$temporary/out" 2>&1
-  grep -Fq 'check-message' "$temporary/out"
-else
-  printf 'note: vcs-gov 도입 이전 commit 을 찾지 못해 revision 전환 사례를 건너뛴다\n' >&2
-fi
-
 # 받을 수 없는 revision 은 일반 검사에서도 실패한다. 네트워크에 의존하지 않는다.
-git -C "$system_root" remote remove origin
-sed "s/^\(  *\)revision: .*/\1revision: '0000000000000000000000000000000000000000'/" \
-  "$project/.engsys/lock.yaml" >"$temporary/lock" && cp "$temporary/lock" "$project/.engsys/lock.yaml"
+pin 0000000000000000000000000000000000000000
 for command in check verify; do
-  if run "$command" --project "$project"; then
-    printf 'an unavailable revision must fail %s\n' "$command" >&2; exit 1
-  fi
-  grep -Fq 'could not be prepared' "$temporary/err"
+  if run "$command" --project "$project"; then fail "an unavailable revision must fail $command"; fi
+  grep -Fq 'could not be prepared' "$temporary/err" || fail 'the unavailable revision was not reported'
 done
 
 # 시스템 레포 자신은 넘기지 않는다. 표준을 고치는 동안 자기 working tree 로 돌아야 한다.
-ENGSYS_CACHE_DIR="$temporary/cache" "$system_root/bin/engsys" vcs --help --project "$system_root" \
-  >"$temporary/out" 2>&1
-grep -Fq 'check-message' "$temporary/out"
+run vcs --help --project "$system_root"
+grep -Fq 'check-message <file>' "$temporary/out" || fail 'the system repository did not judge itself'
 
 printf 'ok project commands run at the revision the project locked\n'

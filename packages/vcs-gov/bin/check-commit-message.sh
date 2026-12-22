@@ -12,7 +12,7 @@ Usage:
   engsys vcs check-message <file> [--project <directory>]
 
 <file> is a commit message file, as a commit-msg hook receives it. A project that declares no
-vcs block is not checked.
+vcs.commit is not checked.
 EOF
 }
 
@@ -29,14 +29,14 @@ done
 [ -n "$message" ] || fail_usage 'check-message needs a commit message file'
 [ -f "$message" ] || exit 0
 
-system_root=${ENGSYS_SYSTEM_ROOT:?ENGSYS_SYSTEM_ROOT is not set}
+system_root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 contract="$system_root/packages/vcs-gov/commit-contract.yaml"
 [ -f "$contract" ] || fail_usage "commit contract is missing: $contract"
 [ -d "$project" ] || fail_usage "project does not exist: $project"
 project=$(CDPATH= cd -- "$project" && pwd -P)
 declaration="$project/.engsys/project.yaml"
 [ -f "$declaration" ] || exit 0
-grep -q '^vcs:' "$declaration" || exit 0
+grep -q '^  commit:' "$declaration" || exit 0
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' 0

@@ -3,6 +3,7 @@ type: adr
 id: 0004
 status: accepted
 date: 2026-09-07
+superseded-in-part-by: 0027
 ---
 
 # 0004. This repository is the standard's first pilot

@@ -1,6 +1,3 @@
-system:
-  profile: baseline
-
 project:
   name: example-service
   source-of-truth:

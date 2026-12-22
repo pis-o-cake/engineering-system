@@ -34,7 +34,7 @@ case "$action" in
   *) fail_usage "unknown action: $action" ;;
 esac
 
-system_root=${ENGSYS_SYSTEM_ROOT:?ENGSYS_SYSTEM_ROOT is not set}
+system_root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 contract="$system_root/packages/vcs-gov/tracker-contract.yaml"
 [ -f "$contract" ] || fail_usage "tracker contract is missing: $contract"
 [ -d "$project" ] || fail_usage "project does not exist: $project"

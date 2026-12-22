@@ -1,8 +1,9 @@
 ---
 type: adr
 id: 0003
-status: accepted
+status: superseded
 date: 2026-09-07
+superseded-by: 0027-engsys-is-a-checker-and-nothing-else-ships-with-it.md
 ---
 
 # 0003. Skills use only the ENGSYS_PLUGIN_ROOT exported by the launcher

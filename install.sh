@@ -17,7 +17,7 @@ EOF
 }
 
 system_root=$(CDPATH= cd -- "$(dirname "$0")" && pwd -P)
-[ -f "$system_root/system.yaml" ] && [ -x "$system_root/bin/engsys" ] \
+[ -x "$system_root/bin/engsys" ] \
   || fail "run this script from a clone of the Engineering System repository"
 
 print_only=false
