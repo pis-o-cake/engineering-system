@@ -164,16 +164,24 @@ tests:
 
 | Each group has one of | Meaning |
 |---|---|
-| `report` | `verify` deletes this file, runs the commands and reads what they wrote. Every file of the group needs a test that ran. Git must ignore the report |
+| `report` | `verify` deletes this file, runs the command that writes it and reads the result. Every file of the group needs a test that ran. Each group has its own report, and Git must ignore it |
 | `ci-job` | A CI job runs the files. `engsys` checks only that `.github/workflows` or `.gitlab-ci.yml` defines the job |
 | `not-automatic` | Nothing runs them, and why |
 
-`engsys check` finds Python, JavaScript and TypeScript tests by name (`test_*.py`, `*_test.py`,
-`*.test.*`, `*.spec.*`) and fails when one is in no group. A path with a `*`, such as
-`'tests/check-*.sh'`, names the test files of another language. The longest path wins, so a group can
-take a file out of a wider one.
+`engsys check` finds Python, JavaScript and TypeScript tests by name and fails when one is in no
+group: `test_*.py`, `*_test.py`, `tests.py`, `*.test.ts`, `*-test.ts`, `*_test.ts` and `test.ts`, the
+same with `spec`, and every script in `__tests__/`. It does not notice a test with another name, such
+as `test/cart.js` or `check.bats`. Name those in `paths`, in any language:
 
-Many test runners can write the report themselves:
+| Path | Test files |
+|---|---|
+| `'tests/'` | the ones below it that `engsys` finds by name |
+| `'test/cart.js'` | this file |
+| `'tests/*.bats'` | every file that fits; `*` stands for any text, `/` included |
+
+The longest path wins, so a group can take a file out of a wider one.
+
+The report has to say which file each test is in. Many test runners can write it themselves:
 
 ```sh
 pytest --junitxml=reports/unit.xml

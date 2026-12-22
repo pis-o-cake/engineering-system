@@ -5,72 +5,105 @@
 #
 # Reporters name a file in different ways: "src/a.test.ts" (vitest), "tests.test_a.TestClass"
 # (pytest), an absolute path, or a path below the directory they ran in. Every file is therefore
-# known under each ending of its path, with dots read as slashes and with or without its extension.
+# known under its whole path and under each ending of it, with dots read as slashes and, where the
+# rest still names a file, without its extension.
 
+# JUnit 5 는 안쪽 class 를 CartTest$WhenEmpty 로 적는다.
 function plain(path) {
-    gsub(/[.\\]/, "/", path)
+    gsub(/[.\\$]/, "/", path)
     return path
 }
 
-function offer(name, file) {
+function offer(names, name, file) {
     # 두 파일에 맞는 이름은 어느 파일의 증거도 아니다. 대입문 하나로 쓰면 오른쪽을 보기 전에 자리를 만드는
     # awk 가 있어 모든 이름이 두 파일에 맞는 것이 된다.
-    if (name in owner && owner[name] != file) owner[name] = ""
-    else owner[name] = file
+    if (name in names && names[name] != file) names[name] = ""
+    else names[name] = file
 }
 
-function learn(file,    ending, name, cut) {
+function offer_path(names, path, file,    name) {
+    name = plain(path)
+    offer(names, name, file)
+    if (path !~ /\.[^.\/]*$/) return
+    # test.js 의 test 는 node 가 모든 시험에 적는 classname 이고, __tests__/Cart.tsx 의 Cart 는 describe 의
+    # 제목일 수 있다. cart.test.js 의 cart.test 처럼 시험이라는 표시가 남는 이름만 확장자 없이도 파일이다.
+    if (path ~ /\.[cm]?[jt]sx?$/ && path !~ /[._-](test|spec)\.[^.\/]*$/) return
+    sub(/\/[^\/]*$/, "", name)
+    offer(names, name, file)
+}
+
+function learn(file,    ending, cut) {
     files[++file_count] = file
+    known[file] = 1
+    offer_path(whole, file, file)
     ending = file
-    while (1) {
-        name = plain(ending)
-        offer(name, file)
-        if (ending ~ /\.[^.\/]*$/) {
-            sub(/\/[^\/]*$/, "", name)
-            offer(name, file)
-        }
-        cut = index(ending, "/")
-        if (!cut) return
+    while ((cut = index(ending, "/")) > 0) {
         ending = substr(ending, cut + 1)
+        offer_path(part, ending, file)
     }
 }
 
-function find(location,    name) {
-    if (location == "") return ""
-    if (location in found) return found[location]
+function look_up(location,    name, file) {
     name = location
+    # Git Bash 의 root 는 C:\work 를 /c/work 로 적는다.
+    if (name ~ /^[A-Za-z]:[\\\/]/) {
+        gsub(/\\/, "/", name)
+        name = "/" tolower(substr(name, 1, 1)) substr(name, 3)
+    }
     if (index(name, root "/") == 1) name = substr(name, length(root) + 2)
     sub(/^\.\//, "", name)
+    if (name in known) return name
     name = plain(name)
-    # test class 와 describe 는 파일 이름 뒤에 붙는다. 앞에서부터 맞는 가장 긴 이름이 파일이다.
-    while (!(name in owner))
-        if (!sub(/\/[^\/]*$/, "", name)) { found[location] = ""; return "" }
-    if (owner[name] == "" && shared == "") shared = location
-    found[location] = owner[name]
+    # test class 와 describe 는 파일 이름 뒤에 붙는다. 앞에서부터 맞는 가장 긴 이름이 파일이다. 한 파일의 경로
+    # 전체이면서 다른 파일의 끝이기도 한 이름은 앞의 것이다. 그러지 않으면 맨 위의 파일은 증명할 길이 없다.
+    while (!(name in whole) && !(name in part))
+        if (!sub(/\/[^\/]*$/, "", name)) return ""
+    file = ((name in whole) ? whole[name] : part[name])
+    if (file == "" && shared == "") shared = location
+    return file
+}
+
+function find(location) {
+    if (location == "") return ""
+    if (!(location in found)) found[location] = look_up(location)
     return found[location]
 }
 
-function attribute(name,    start, value) {
-    start = index($0, " " name "=\"")
-    if (!start) return ""
-    value = substr($0, start + length(name) + 3)
-    value = substr(value, 1, index(value, "\"") - 1)
-    gsub(/&lt;/, "<", value)
-    gsub(/&gt;/, ">", value)
-    gsub(/&quot;/, "\"", value)
-    gsub(/&apos;/, "\047", value)
-    gsub(/&amp;/, "\\&", value)
-    return value
+# tag 의 속성을 앞에서부터 given 에 읽는다. 값 안의 글은 속성이 아니다.
+function read_tag(tag,    name, quote, end, value) {
+    split("", given)
+    closes_itself = 0
+    gsub(/[\t\r\n]/, " ", tag)
+    sub(/^[^ \/>]*/, "", tag)
+    while (match(tag, /^ *[^ =>]+ *= *["\047]/)) {
+        name = substr(tag, 1, RLENGTH - 1)
+        quote = substr(tag, RLENGTH, 1)
+        gsub(/[ =]/, "", name)
+        tag = substr(tag, RLENGTH + 1)
+        end = index(tag, quote)
+        value = substr(tag, 1, end - 1)
+        tag = substr(tag, end + 1)
+        gsub(/&lt;/, "<", value)
+        gsub(/&gt;/, ">", value)
+        gsub(/&quot;/, "\"", value)
+        gsub(/&apos;/, "\047", value)
+        gsub(/&amp;/, "\\&", value)
+        given[name] = value
+        if (!end) return
+    }
+    closes_itself = (tag ~ /^ *\/>/)
 }
 
 function finish() {
     if (state == "") return
     cases[state]++
-    if (file == "") strangers++
-    else if (state != "skipped") proven[file] = 1
-    else skipped[file] = 1
+    if (file != "" && state == "skipped") skipped[file] = 1
+    else if (file != "") proven[file] = 1
     state = ""
 }
+
+# 함수에 넘기기 전에 배열로 만든다.
+BEGIN { split("", whole); split("", part) }
 
 reading == "files" { learn($0); next }
 
@@ -79,27 +112,39 @@ hidden != "" { if (index($0, hidden)) hidden = ""; next }
 /^!\[CDATA\[/ { if (!index($0, "]]>")) hidden = "]]>"; next }
 /^!--/ { if (!index($0, "-->")) hidden = "-->"; next }
 
-/^testsuite[ \t\r\n]/ {
-    gsub(/[\t\r\n]/, " ")
-    suite_file = attribute("file")
-    suite_name = attribute("name")
+# 묶음 안에 묶음이 있을 수 있다. 시험은 자기를 둘러싼 묶음의 것이고, 닫힌 묶음은 뒤의 시험과 무관하다.
+/^testsuites?[ \t\r\n\/>]/ {
+    read_tag($0)
+    suites++
+    if (closes_itself) next
+    depth++
+    suite_file[depth] = given["file"]
+    suite_name[depth] = given["name"]
     next
 }
+/^\/testsuites?[ \t\r\n]*>/ { depth--; next }
 /^testcase[ \t\r\n]/ {
     finish()
-    gsub(/[\t\r\n]/, " ")
-    state = "ran"
-    location = attribute("classname")
-    file = find(attribute("file"))
-    if (file == "") file = find(location)
-    if (file == "") file = find(suite_file)
-    if (file == "") file = find(suite_name)
+    read_tag($0)
+    # googletest 와 CTest 는 돌리지 않은 시험을 속성으로 적는다.
+    state = (given["status"] ~ /^(notrun|disabled)$/) ? "skipped" : "ran"
+    location = (given["file"] != "") ? given["file"] : given["classname"]
+    file = find(given["file"])
+    if (file == "") file = find(given["classname"])
+    for (level = depth; level > 0 && file == ""; level--) {
+        file = find(suite_file[level])
+        if (file == "") file = find(suite_name[level])
+    }
     if (file == "" && stranger == "") stranger = location
-    if ($0 ~ /\/> *$/) finish()
     next
 }
 /^(failure|error)[ \t\r\n\/>]/ { if (state != "") state = "failed"; next }
-/^skipped[ \t\r\n\/>]/ { if (state == "ran") state = "skipped"; next }
+# 실패할 것으로 적은 시험은 돌아서 실패한 것이다.
+/^skipped[ \t\r\n\/>]/ {
+    read_tag($0)
+    if (state == "ran" && given["type"] != "pytest.xfail") state = "skipped"
+    next
+}
 /^\/testcase/ { finish() }
 
 function complain(message) {
@@ -109,6 +154,9 @@ function complain(message) {
 
 END {
     finish()
+    # 도중에 멈춘 실행은 연 묶음을 닫지 못한다. 그 마지막 시험은 끝까지 돌지 않았는데 돈 것으로 보인다.
+    if (!suites || depth)
+        complain("the report is no complete JUnit XML; the run may have stopped before the end")
     if (cases["failed"])
         complain(cases["failed"] " failed in the report, but the command ended without an error")
     for (position = 1; position <= file_count; position++) {

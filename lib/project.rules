@@ -12,8 +12,9 @@ commands.verify-linux
 commands.verify-windows
 
 # 시험 파일마다 무엇이 돌리는지 답한다. group 하나는 report, ci-job, not-automatic 가운데 하나를 갖는다.
+# 경로는 디렉토리, 파일, 또는 * 가 든 이름이다. 뜻은 lib/test-files.awk 에 있다.
 tests.*.paths[]                             required path
-# 돌린 뒤에 시험이 남기는 JUnit XML 이다.
+# 돌린 뒤에 시험이 남기는 JUnit XML 이다. group 마다 다른 파일이다.
 tests.*.report                              path
 # 이 group 만 돌리는 명령이다. 없으면 commands.verify 가 돌린다.
 tests.*.command

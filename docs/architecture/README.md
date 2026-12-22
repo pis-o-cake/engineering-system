@@ -35,9 +35,9 @@ revision, so every clone gets the same result
 - `lib/project.rules`, `lib/lock.rules` — every key a contract or a lock may hold and the values it
   takes. `lib/contract-rules.awk` applies them
   ([ADR 0028](../adr/0028-one-reader-and-one-list-of-keys.md)).
-- `lib/tests.sh` — matches every test file with the group of the contract that runs it, and runs the
-  groups. `lib/test-report.awk` judges a JUnit report against the files it has to cover
-  ([ADR 0029](../adr/0029-every-test-file-names-what-runs-it.md)).
+- `lib/tests.sh` — checks the groups of the `tests` block and runs them. `lib/test-files.awk` finds the
+  group of every test file, and `lib/test-report.awk` judges a JUnit report against the files it has to
+  cover ([ADR 0029](../adr/0029-every-test-file-names-what-runs-it.md)).
 - `packages/docs-gov` — the [document types](../../packages/docs-gov/document-types.yaml), the
   checker that applies them, the document scaffold and the
   [editorial criteria](../../packages/docs-gov/editorial.md).
@@ -69,7 +69,8 @@ engsys check
   → contract: every line is read, and every key and value follows lib/project.rules
   → leftovers of earlier revisions in .engsys/
   → files a clone needs: Git neither ignores them nor gives them CRLF line endings
-  → tests: every test file is in a group, every report is ignored by Git, every CI job is defined
+  → tests: every test file it recognises is in a group, every path names one, every report belongs to
+    one group and is ignored by Git, every CI job is defined
   → branch settings: the roles the model needs, and names that agree with each other
   → the Claude Code hook, if the contract declares merge requests: it rejects a request it must reject
   → structure of every assigned document
@@ -77,9 +78,10 @@ engsys check
 
 engsys verify
   → engsys check
-  → delete every tests.<group>.report
-  → commands.verify, then every tests.<group>.command
-  → the reports: every file of the group has a test that ran, and none failed
+  → commands.verify, then the reports of the groups without a command
+  → every tests.<group>.command, each followed by the report of its group
+    a report is deleted before its command runs; it passes when every file of the group has a test
+    that ran, and none failed
   → every documentation.generated[].command
 
 engsys verify --group <name>
@@ -143,8 +145,8 @@ and the reviewer of the change.
   ([ADR 0013](../adr/0013-the-push-gate-judges-the-commit-it-sends.md),
   [ADR 0019](../adr/0019-verification-fails-when-it-cannot-run.md)).
 - `verify` proves that tests ran only for groups with a `report`. For a `ci-job` it knows only that the
-  job is defined, and a project without a `tests` block proves nothing about its test files. `doctor`
-  says so.
+  job is defined. A project without a `tests` block proves nothing about its test files, and `doctor`
+  says how many it recognises. A test file with another name goes unnoticed until a path names it.
 - The release channel is `origin/main`. A lock on a revision that is not there cannot be fetched by a
   teammate, and `doctor` warns about it
   ([ADR 0007](../adr/0007-one-command-activation-and-main-as-release-channel.md)).

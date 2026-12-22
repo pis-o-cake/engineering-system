@@ -115,9 +115,9 @@ setup_body() {
   command -v git >/dev/null 2>&1 || die 'git 이 없다. 먼저 설치한다'
   setup_ok "git $(git --version 2>/dev/null | awk '{print $3}')"
   if command -v python3 >/dev/null 2>&1; then
-    setup_ok 'python3 (커밋 subject 글자 수를 정확히 센다)'
+    setup_ok 'python3 (merge request 를 여는 명령을 읽는다)'
   else
-    setup_warn 'python3 없음 — UTF-8 로케일의 wc 로 떨어진다. 동작은 한다'
+    setup_warn 'python3 없음 — merge request 를 여는 명령을 글자로 하나만 찾는다. 다른 검사는 그대로다'
   fi
 
   setup_say '시스템 checkout'

@@ -7,6 +7,8 @@ set -eu
 # cache worktree 를 상대로 도는 git 호출까지 호출자의 index 를 집어 전 파일을 변경으로 읽고,
 # 멀쩡한 cache 를 "local changes" 로 죽인다. 대상 저장소는 언제나 git -C 로 지정한다.
 unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_NAMESPACE
+# git --literal-pathspecs push 같은 옵션도 변수로 온다. 계약의 * 를 글자 그대로 읽게 만든다.
+unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
 # 잠긴 revision 으로 넘겨받은 실행인지다. 이 실행에만 맞는 값이다. 물려주면 프로젝트의 명령이 다른
 # 프로젝트를 상대로 부른 engsys 가 그 프로젝트의 lock 을 읽지 않는다.
 pinned=${ENGSYS_PINNED:-}
@@ -28,7 +30,7 @@ run_declared_command() {
   fi
 }
 
-system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)
 
 die() {
   printf '%s\n' "engsys: $*" >&2
@@ -82,9 +84,10 @@ require_value() {
   [ "$#" -ge 2 ] || die "$1 requires a value"
 }
 
+# symlink 를 푼 경로다. 시험 도구는 report 에 그 경로를 적는다.
 normalise_project_dir() {
   [ -d "$1" ] || die "project directory does not exist: $1"
-  (CDPATH= cd -- "$1" && pwd)
+  (CDPATH= cd -- "$1" && pwd -P)
 }
 
 require_worktree() {
@@ -545,20 +548,21 @@ verify_push() {
   done
 }
 
-run_verify_command() {
-  verify_key=$(contract_variant "$2" commands.verify)
-  verify_command=$(contract_values "$2" "$verify_key")
-  printf '%s\n' "Running $verify_key: $verify_command"
-  verify_status=0
-  run_declared_command "$1" "$verify_command" || verify_status=$?
-  [ "$verify_status" -ne 0 ] || return 0
+# 계약의 그 key 가 선언한 명령을 돌린다. 이 platform 의 변형이 있으면 그것이다.
+run_contract_command() {
+  command_key=$(contract_variant "$2" "$3")
+  command_text=$(contract_values "$2" "$command_key")
+  printf '%s\n' "Running $command_key: $command_text"
+  command_status=0
+  run_declared_command "$1" "$command_text" || command_status=$?
+  [ "$command_status" -ne 0 ] || return 0
   # 127 은 shell 이 명령을 찾지 못한 것이다. 이 platform 의 변형을 선언하지 않았다면
   # 경로가 갈리는 것이 첫 의심이다. 해법이 표준 안에 있으니 실패 지점에서 알려 준다.
-  if [ "$verify_status" -eq 127 ] && [ "$verify_key" = commands.verify ] && [ "$(current_platform)" != unknown ]; then
-    printf '%s\n' "engsys: commands.verify could not be run on $(current_platform)" >&2
-    printf '%s\n' "engsys: declare commands.verify-$(current_platform) in .engsys/project.yaml if this platform needs a different path" >&2
+  if [ "$command_status" -eq 127 ] && [ "$command_key" = "$3" ] && [ "$(current_platform)" != unknown ]; then
+    printf '%s\n' "engsys: $3 could not be run on $(current_platform)" >&2
+    printf '%s\n' "engsys: declare $3-$(current_platform) in .engsys/project.yaml if this platform needs a different path" >&2
   fi
-  exit "$verify_status"
+  exit "$command_status"
 }
 
 verify() {
@@ -571,7 +575,12 @@ verify() {
       --project) require_value "$@"; project_dir=$2; shift 2 ;;
       --revision) require_value "$@"; verify_revision=$2; shift 2 ;;
       --push) push=true; shift ;;
-      --group) require_value "$@"; verify_group=$2; shift 2 ;;
+      --group)
+        require_value "$@"
+        [ -z "$verify_group" ] || die 'verify takes one --group; without it, every group runs'
+        verify_group=$2
+        shift 2
+        ;;
       -h|--help) usage; exit 0 ;;
       *) die "unknown verify option: $1" ;;
     esac

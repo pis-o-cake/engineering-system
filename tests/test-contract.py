@@ -205,6 +205,8 @@ class DeclarationTest(unittest.TestCase):
 
     scripts = "".join(path.read_text(encoding="utf-8")
                       for path in (ROOT / "bin/engsys", *ROOT.glob("lib/*.sh"), *ROOT.glob("packages/*/bin/*.sh")))
+    # 받은 key 의 명령을 돌리는 함수다.
+    scripts = scripts.replace('run_and_judge "$1" ', "contract_values ")
     calls = [line for line in scripts.splitlines() if re.search(r"contract_(has|values|rows|pairs|variant) ", line)]
 
     def test_every_key_is_read(self):

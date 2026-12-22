@@ -155,14 +155,23 @@ tests:
 
 | group마다 하나 | 뜻 |
 |---|---|
-| `report` | `verify`가 이 파일 삭제 → 명령 실행 → 새로 쓰인 내용 판독. group의 모든 파일에 실제로 돈 시험 필요. Git ignore 대상이어야 함 |
+| `report` | `verify`가 이 파일 삭제 → 이 파일을 쓰는 명령 실행 → 바로 판독. group의 모든 파일에 실제로 돈 시험 필요. group마다 다른 파일, Git ignore 대상이어야 함 |
 | `ci-job` | CI job이 실행. 확인 범위: `.github/workflows`나 `.gitlab-ci.yml`에 job이 정의돼 있는지 |
 | `not-automatic` | 자동 실행 없음과 그 이유 |
 
-- 이름으로 찾는 시험: Python·JavaScript·TypeScript (`test_*.py`, `*_test.py`, `*.test.*`, `*.spec.*`). 어느 group에도 없으면 `engsys check` 실패
-- 다른 언어의 시험: `'tests/check-*.sh'`처럼 `*`가 든 경로로 지정
+- 이름으로 찾는 시험: Python·JavaScript·TypeScript. 어느 group에도 없으면 `engsys check` 실패
+  - `test_*.py`, `*_test.py`, `tests.py`
+  - `*.test.ts`, `*-test.ts`, `*_test.ts`, `test.ts`, `test` 대신 `spec`인 이름, `__tests__/` 안의 모든 스크립트
+- 그 밖의 이름(`test/cart.js`, `check.bats`): 자동으로 찾지 못함 → `paths`에 직접 지정, 언어 무관
+
+| 경로 | 가리키는 시험 |
+|---|---|
+| `'tests/'` | 그 아래에서 이름으로 찾은 시험 |
+| `'test/cart.js'` | 그 파일 |
+| `'tests/*.bats'` | 맞는 파일 전부. `*`는 `/`를 포함한 모든 글 |
+
 - 경로가 겹칠 때: 더 긴 쪽 우선 → 넓은 group에서 파일 하나만 분리 가능
-- report 작성: 많은 시험 도구에 내장
+- report의 조건: 시험마다 어느 파일의 것인지 표시. 작성 기능은 많은 시험 도구에 내장
 
 ```sh
 pytest --junitxml=reports/unit.xml
