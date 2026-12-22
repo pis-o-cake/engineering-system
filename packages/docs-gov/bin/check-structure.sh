@@ -131,13 +131,14 @@ document_facts() {
           next
         }
         /^# / && !seen_title { seen_title = 1; next }
-        /^ {0,3}(`{3,}|~{3,})/ { fence = !fence; if (title != "") filled = 1; next }
+        # {3,} 을 글자 그대로 읽는 awk 가 있다. Debian 과 Ubuntu 의 기본 awk 가 그렇다.
+        /^ ? ? ?(```|~~~)/ { fence = !fence; if (title != "") filled = 1; next }
         fence { if (title != "") filled = 1; next }
         /^## / {
           if (title != "") print "head\t" filled "\t" title
           in_body = 1; title = substr($0, 4); gsub(/^[ \t]+|[ \t]+$/, "", title); filled = 0; next
         }
-        /^#{1,6} / { next }
+        /^#+ / { next }
         !in_body && /[^ \t]/ { lead = 1 }
         title != "" && /[^ \t]/ { filled = 1 }
         END {
