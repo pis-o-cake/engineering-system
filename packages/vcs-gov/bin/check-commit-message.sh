@@ -90,13 +90,8 @@ fi
 
 subject=${header#*: }
 limit=$(contract_values "$standard" commit.subject-max-characters)
-# IMPORTANT: 한글은 UTF-8 에서 3바이트다. C 로케일의 wc -m 은 바이트를 세므로 정상 메시지가
-#            3배로 계산돼 전부 막힌다. python3 가 있으면 그것으로 세고 없으면 UTF-8 로케일로 떨어진다.
-if command -v python3 >/dev/null 2>&1; then
-  length=$(printf '%s' "$subject" | python3 -c 'import sys; print(len(sys.stdin.read()))')
-else
-  length=$(printf '%s' "$subject" | LC_ALL=C.UTF-8 wc -m | tr -d ' ')
-fi
+# 한글 한 글자는 UTF-8 에서 3바이트다. 글자를 여는 바이트만 세므로 locale 에 기대지 않는다.
+length=$(printf '%s' "$subject" | LC_ALL=C tr -d '\200-\277' | wc -c | tr -d ' ')
 [ "$length" -le "$limit" ] || reject "subject 가 ${length}자다. ${limit}자 이내로 줄인다"
 
 case "$subject" in *.) reject 'subject 끝에 마침표를 붙이지 않는다' ;; esac

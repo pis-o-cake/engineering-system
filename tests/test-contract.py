@@ -130,7 +130,7 @@ documentation:
     - output: 'x'
 """)
         self.assertEqual(sorted(line.strip() for line in found.splitlines()), sorted([
-            "line 1: engsys reads no key system; delete it or use one of: commands, vcs, documentation",
+            "line 1: engsys reads no key system; delete it or use one of: commands, tests, vcs, documentation",
             "line 4: engsys reads no key commands.verify-win; delete it or use one of: "
             "verify, verify-macos, verify-linux, verify-windows",
             "line 7: engsys reads no key vcs.commit.scope; delete it or use one of: "
@@ -158,6 +158,9 @@ documentation:
     def test_accepts_every_key_it_names(self):
         """규칙에 적은 key 를 모두 쓴 계약이 통과해야 규칙끼리 어긋나지 않은 것이다."""
         text = """commands: {verify: a, verify-macos: a, verify-linux: a, verify-windows: a}
+tests:
+  any-name: {paths: [a], report: a, command: a, command-macos: a, command-linux: a, command-windows: a}
+  other-name: {paths: [a], ci-job: a, not-automatic: a}
 vcs:
   commit: {subject-language: ko, subject-ending: noun, scopes: [a]}
   branch:
@@ -184,8 +187,9 @@ documentation:
         text = re.sub(r"^( *)(.*?)\{(.+?)\}\]?$", lambda line: self.unfold(*line.groups()), text, flags=re.M)
         self.assertEqual(violations(text), "")
         declared = {re.sub(r"\[\d+\]", "[]", row.split("\t")[0]) for row in flat(text).splitlines()}
+        declared = {re.sub(r"\.(any|other)-name", ".*", path) for path in declared}
         for key in keys("project.rules"):
-            self.assertIn(key.replace(".*", ".any-name"), declared)
+            self.assertIn(key, declared)
 
     @staticmethod
     def unfold(indent, start, pairs):
@@ -199,27 +203,30 @@ documentation:
 class DeclarationTest(unittest.TestCase):
     """선언할 수 있는 key 와 코드가 읽는 key 는 같아야 한다."""
 
-    calls = [line for path in (ROOT / "bin/engsys", *ROOT.glob("lib/*.sh"), *ROOT.glob("packages/*/bin/*.sh"))
-             for line in path.read_text(encoding="utf-8").splitlines()
-             if re.search(r"contract_(has|values|rows|pairs) ", line)]
+    scripts = "".join(path.read_text(encoding="utf-8")
+                      for path in (ROOT / "bin/engsys", *ROOT.glob("lib/*.sh"), *ROOT.glob("packages/*/bin/*.sh")))
+    # 받은 key 의 명령을 돌리는 함수다.
+    scripts = scripts.replace('run_and_judge "$1" ', "contract_values ")
+    calls = [line for line in scripts.splitlines() if re.search(r"contract_(has|values|rows|pairs|variant) ", line)]
 
     def test_every_key_is_read(self):
         # 변수로 읽는 key 는 그 변수에 들어가는 이름으로 바꿔 놓아야 읽지 않는 key 가 드러난다.
         tracker = flat((ROOT / "packages/vcs-gov/tracker-contract.yaml").read_text(encoding="utf-8"))
-        names = {"$permission": re.findall(r"^agent-permissions\.defaults\.([\w-]+)\t", tracker, re.M),
-                 "$verify_key": ["verify"]}
-        self.assertTrue(all(names.values()))
-        calls = [call.replace(variable, name) for call in self.calls
-                 for variable in ([variable for variable in names if variable in call] or [""])
-                 for name in names.get(variable, [""])]
+        names = {name: words.split() for name, words in re.findall(r"\bfor (\w+) in ([a-z -]+); do", self.scripts)}
+        names["permission"] = re.findall(r"^agent-permissions\.defaults\.([\w-]+)\t", tracker, re.M)
+        calls = self.calls
+        for name, words in names.items():
+            calls = [re.sub(rf"\${name}\b", word, call) for call in calls
+                     for word in (words if re.search(rf"\${name}\b", call) else [""])]
         rules = keys("project.rules")
         for key in rules:
             if any(other.startswith(key + ".") for other in rules):
                 continue
             key = re.sub(r"-(macos|linux|windows)$", "", key)
             owner, _, name = key.rpartition(".")
-            owner = re.escape(owner.removesuffix("[]"))
-            reads = (rf"contract_(has|values) .*{re.escape(key)}(?![\w.\[-])",
+            # 프로젝트가 짓는 이름은 코드에서 변수다.
+            key, owner = (re.escape(path).replace(r"\*", r"\$\w+") for path in (key, owner.removesuffix("[]")))
+            reads = (rf"contract_(has|values|variant) .*{key}(?![\w.\[-])",
                      rf"contract_rows .*{owner} .*\b{re.escape(name)}\b",
                      rf"contract_pairs .*{owner}(?![\w.\[-])")
             with self.subTest(key=key):
@@ -240,7 +247,7 @@ class DeclarationTest(unittest.TestCase):
                     asked.update(f"{path}[].{name}" for name in names.replace('"', "").split())
         self.assertGreater(len(asked), 60)
         for path in asked:
-            pattern = re.sub(r"\\\$\w+", r"[\\w-]+", re.escape(path)) + r"($|\.|\[)"
+            pattern = re.sub(r"\\\$\w+", r"[\\w*-]+", re.escape(path)) + r"($|\.|\[)"
             with self.subTest(path=path):
                 self.assertTrue(any(re.match(pattern, key) for key in known))
 

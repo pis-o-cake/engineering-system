@@ -131,13 +131,14 @@ document_facts() {
           next
         }
         /^# / && !seen_title { seen_title = 1; next }
-        /^ {0,3}(`{3,}|~{3,})/ { fence = !fence; if (title != "") filled = 1; next }
+        # {3,} 을 글자 그대로 읽는 awk 가 있다. Debian 과 Ubuntu 의 기본 awk 가 그렇다.
+        /^ ? ? ?(```|~~~)/ { fence = !fence; if (title != "") filled = 1; next }
         fence { if (title != "") filled = 1; next }
         /^## / {
           if (title != "") print "head\t" filled "\t" title
           in_body = 1; title = substr($0, 4); gsub(/^[ \t]+|[ \t]+$/, "", title); filled = 0; next
         }
-        /^#{1,6} / { next }
+        /^#+ / { next }
         !in_body && /[^ \t]/ { lead = 1 }
         title != "" && /[^ \t]/ { filled = 1 }
         END {
@@ -192,7 +193,8 @@ if [ -n "$single_path" ]; then
   esac
   printf '%s\n' "$single_path" >"$work/paths"
 else
-  git -c core.quotePath=false ls-files --cached --others --exclude-standard \
+  # -z 가 없으면 Git 이 따옴표가 든 이름을 다르게 적어, 그 문서를 말없이 놓친다.
+  git ls-files -z --cached --others --exclude-standard | tr '\0' '\n' \
     | LC_ALL=C sort -u >"$work/paths"
 fi
 

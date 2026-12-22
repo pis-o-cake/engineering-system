@@ -2,9 +2,9 @@
 
 # Runs every check of this repository, several at a time. Each test works in its own temporary
 # repository, so order does not matter. The list is read from the files: a new tests/test-*.sh or
-# tests/test-*.py runs without being registered here.
-#   sh tests/test-all.sh                    run everything
-#   ENGSYS_TEST_JOBS=1 sh tests/test-all.sh  run one at a time
+# tests/test-*.py runs without being registered here. reports/tests.xml names every one that ran.
+#   sh tests/run.sh                      run everything
+#   ENGSYS_TEST_JOBS=1 sh tests/run.sh   run one at a time
 set -eu
 
 test_root=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
@@ -66,9 +66,7 @@ chmod +x "$guard/bin/engsys"
 export PATH="$guard/bin:$PATH"
 
 {
-  for test_file in "$test_root"/test-*.sh; do
-    [ "$test_file" = "$test_root/test-all.sh" ] || printf 'sh tests/%s\n' "${test_file##*/}"
-  done
+  for test_file in "$test_root"/test-*.sh; do printf 'sh tests/%s\n' "${test_file##*/}"; done
   for test_file in "$test_root"/test-*.py; do printf 'python3 tests/%s\n' "${test_file##*/}"; done
 } >"$guard/checks"
 : >"$guard/finished"
@@ -80,6 +78,16 @@ jobs=${ENGSYS_TEST_JOBS:-$(((cores + 1) / 2))}
 unset ENGSYS_TEST_JOBS
 started=$(date +%s)
 awk '{ print NR }' "$guard/checks" | xargs -n 1 -P "$jobs" sh "$0" --run "$guard"
+
+mkdir -p "$system_root/reports"
+{
+  printf '<testsuite name="engsys">\n'
+  awk '
+    NR == FNR { file[FNR] = $2; next }
+    { printf "<testcase classname=\"%s\" name=\"%s\">%s</testcase>\n", file[$1], file[$1], ($2 ? "<failure/>" : "") }
+  ' "$guard/checks" "$guard/finished"
+  printf '</testsuite>\n'
+} >"$system_root/reports/tests.xml"
 
 failed=$(awk -F '\t' '$2 != 0 { print $1 }' "$guard/finished" | sort -n)
 for number in $failed; do

@@ -19,7 +19,7 @@ def broken(folder, text):
             yield inline or reference
 
 
-sample = """[here](test-all.sh) [web](https://x.invalid/a.md) [part](#title) `[code](gone.md)`
+sample = """[here](run.sh) [web](https://x.invalid/a.md) [part](#title) `[code](gone.md)`
 ```md
 [code](gone.md)
 ```

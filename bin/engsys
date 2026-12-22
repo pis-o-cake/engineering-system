@@ -7,6 +7,8 @@ set -eu
 # cache worktree 를 상대로 도는 git 호출까지 호출자의 index 를 집어 전 파일을 변경으로 읽고,
 # 멀쩡한 cache 를 "local changes" 로 죽인다. 대상 저장소는 언제나 git -C 로 지정한다.
 unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_NAMESPACE
+# git --literal-pathspecs push 같은 옵션도 변수로 온다. 계약의 * 를 글자 그대로 읽게 만든다.
+unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
 # 잠긴 revision 으로 넘겨받은 실행인지다. 이 실행에만 맞는 값이다. 물려주면 프로젝트의 명령이 다른
 # 프로젝트를 상대로 부른 engsys 가 그 프로젝트의 lock 을 읽지 않는다.
 pinned=${ENGSYS_PINNED:-}
@@ -28,7 +30,7 @@ run_declared_command() {
   fi
 }
 
-system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)
 
 die() {
   printf '%s\n' "engsys: $*" >&2
@@ -42,7 +44,7 @@ Usage:
   engsys setup [--project <directory>] [--yes]
   engsys doctor [--project <directory>]
   engsys check [--project <directory>] [--revision <commit>]
-  engsys verify [--project <directory>] [--revision <commit> | --push]
+  engsys verify [--project <directory>] [--revision <commit> | --push | --group <name>]
   engsys upgrade [--project <directory>] [--apply]
   engsys docs check [--project <directory>] [--path <document>]
   engsys docs new --type <type> <slug> [--project <directory>] [--path <directory>]
@@ -55,7 +57,8 @@ Usage:
   engsys shellenv
 
   check judges everything the contract declares without running the project's own commands. verify
-  runs them too. verify --push reads the refs Git gives a pre-push hook on stdin.
+  runs them too, and then judges the test reports they wrote. verify --push reads the refs Git gives
+  a pre-push hook on stdin. verify --group runs and judges one group of the tests block.
   upgrade checks the project with this checkout and, with --apply, locks its revision.
 
 Environment:
@@ -81,9 +84,10 @@ require_value() {
   [ "$#" -ge 2 ] || die "$1 requires a value"
 }
 
+# symlink 를 푼 경로다. 시험 도구는 report 에 그 경로를 적는다.
 normalise_project_dir() {
   [ -d "$1" ] || die "project directory does not exist: $1"
-  (CDPATH= cd -- "$1" && pwd)
+  (CDPATH= cd -- "$1" && pwd -P)
 }
 
 require_worktree() {
@@ -108,6 +112,7 @@ require_one_line() {
 . "$system_root/lib/contract.sh"
 . "$system_root/lib/release.sh"
 . "$system_root/lib/adoption.sh"
+. "$system_root/lib/tests.sh"
 
 # venv 의 실행 경로처럼 OS 마다 갈리는 명령만 platform 변형으로 선언한다. Git Bash 의 uname 은
 # MINGW64_NT-10.0 처럼 답한다.
@@ -118,6 +123,14 @@ current_platform() {
     MINGW*|MSYS*|CYGWIN*|Windows_NT) printf 'windows' ;;
     *) printf 'unknown' ;;
   esac
+}
+
+# 이 platform 의 변형을 선언했으면 그 path 를, 아니면 받은 path 를 답한다. 고르는 주체는 계약이지 사람이
+# 아니다.
+contract_variant() {
+  variant="$2-$(current_platform)"
+  contract_has "$1" "$variant" || variant=$2
+  printf '%s' "$variant"
 }
 
 # 인자로 받지 않은 것은 init 이 정한 변수에서 읽는다.
@@ -455,15 +468,17 @@ require_tree_is_commit() {
   printf '%s commit %s\n' "$tree_label" "$tree_commit"
 }
 
-# 프로젝트의 명령을 실행하지 않고 판정할 수 있는 것을 모두 본다. lock 은 따로 본다. upgrade 가 새
-# revision 을 적기 전에 같은 판정을 먼저 해야 하기 때문이다.
-check_contract() {
-  if [ ! -f "$1/.engsys/project.yaml" ]; then
-    die "no Engineering System contract in $1
+require_contract() {
+  [ -f "$1/.engsys/project.yaml" ] || die "no Engineering System contract in $1
   this branch has not adopted the standard, or the adoption lives on another branch
   adopt it:  engsys init --project $1 --detect --hooks
   diagnose:  engsys doctor --project $1"
-  fi
+}
+
+# 프로젝트의 명령을 실행하지 않고 판정할 수 있는 것을 모두 본다. lock 은 따로 본다. upgrade 가 새
+# revision 을 적기 전에 같은 판정을 먼저 해야 하기 때문이다.
+check_contract() {
+  require_contract "$1"
   contract=$(project_contract "$1") || exit 1
   [ -f "$1/.claude/rules/engineering-system.md" ] || die "missing .claude/rules/engineering-system.md"
   for leftover in generated-paths.txt hooks.txt reviews; do
@@ -477,6 +492,7 @@ check_contract() {
   [ -z "$crlf_file" ] || die "a clone on Windows gets CRLF line endings in $crlf_file, and sh cannot run or read it
   add to .gitattributes: ${crlf_file%/*}/** text eol=lf"
 
+  check_tests "$1" "$contract"
   vcs check-settings --project "$1"
   # 등록이 사라져도 다른 검사는 모두 통과한다. 세션이 아니라 push 와 CI 에서 드러나야 한다.
   if contract_has "$contract" vcs.merge-request && ! session_gate_works "$1"; then
@@ -532,20 +548,54 @@ verify_push() {
   done
 }
 
+# 계약의 그 key 가 선언한 명령을 돌린다. 이 platform 의 변형이 있으면 그것이다.
+run_contract_command() {
+  command_key=$(contract_variant "$2" "$3")
+  command_text=$(contract_values "$2" "$command_key")
+  printf '%s\n' "Running $command_key: $command_text"
+  command_status=0
+  run_declared_command "$1" "$command_text" || command_status=$?
+  [ "$command_status" -ne 0 ] || return 0
+  # 127 은 shell 이 명령을 찾지 못한 것이다. 이 platform 의 변형을 선언하지 않았다면
+  # 경로가 갈리는 것이 첫 의심이다. 해법이 표준 안에 있으니 실패 지점에서 알려 준다.
+  if [ "$command_status" -eq 127 ] && [ "$command_key" = "$3" ] && [ "$(current_platform)" != unknown ]; then
+    printf '%s\n' "engsys: $3 could not be run on $(current_platform)" >&2
+    printf '%s\n' "engsys: declare $3-$(current_platform) in .engsys/project.yaml if this platform needs a different path" >&2
+  fi
+  exit "$command_status"
+}
+
 verify() {
   project_dir=$(pwd)
   verify_revision=
+  verify_group=
   push=false
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --project) require_value "$@"; project_dir=$2; shift 2 ;;
       --revision) require_value "$@"; verify_revision=$2; shift 2 ;;
       --push) push=true; shift ;;
+      --group)
+        require_value "$@"
+        [ -z "$verify_group" ] || die 'verify takes one --group; without it, every group runs'
+        verify_group=$2
+        shift 2
+        ;;
       -h|--help) usage; exit 0 ;;
       *) die "unknown verify option: $1" ;;
     esac
   done
   project_dir=$(normalise_project_dir "$project_dir")
+  if [ -n "$verify_group" ]; then
+    # 전체의 일부다. commit 을 판정하는 자리에서 전체를 대신하지 못하게 한다.
+    [ "$push$verify_revision" = false ] || die '--group runs a part of verify; it cannot judge a commit'
+    require_worktree "$project_dir"
+    require_contract "$project_dir"
+    contract=$(project_contract "$project_dir") || exit 1
+    check_tests "$project_dir" "$contract" >/dev/null
+    run_tests "$project_dir" "$contract" "$verify_group"
+    return
+  fi
   if [ "$push" = true ]; then
     verify_push "$project_dir"
     return
@@ -559,26 +609,11 @@ verify() {
     check --project "$project_dir"
   fi
 
-  # 이 platform 의 변형이 있으면 그것을, 없으면 기본 선언을 쓴다. 고르는 주체는 계약이지 사람이 아니다.
   contract=$(project_contract "$project_dir") || exit 1
-  verify_platform=$(current_platform)
-  verify_key="verify-$verify_platform"
-  contract_has "$contract" "commands.$verify_key" || verify_key=verify
-  verify_command=$(contract_values "$contract" "commands.$verify_key")
-  printf '%s\n' "Running commands.$verify_key: $verify_command"
-  verify_status=0
-  run_declared_command "$project_dir" "$verify_command" || verify_status=$?
-  if [ "$verify_status" -ne 0 ]; then
-    # 127 은 shell 이 명령을 찾지 못한 것이다. 이 platform 의 변형을 선언하지 않았다면
-    # 경로가 갈리는 것이 첫 의심이다. 해법이 표준 안에 있으니 실패 지점에서 알려 준다.
-    if [ "$verify_status" -eq 127 ] && [ "$verify_key" = verify ] && [ "$verify_platform" != unknown ]; then
-      printf '%s\n' "engsys: commands.verify could not be run on $verify_platform" >&2
-      printf '%s\n' "engsys: declare commands.verify-$verify_platform in .engsys/project.yaml if this platform needs a different path" >&2
-    fi
-    exit "$verify_status"
-  fi
+  run_tests "$project_dir" "$contract" ''
 
-  contract_rows "$contract" documentation.generated command "command-$verify_platform" \
+  platform=$(current_platform)
+  contract_rows "$contract" documentation.generated command "command-$platform" \
     | while IFS="$(printf '\t')" read -r generated_command generated_variant; do
     generated_command=${generated_variant:-$generated_command}
     printf '%s\n' "Running generated document check: $generated_command"

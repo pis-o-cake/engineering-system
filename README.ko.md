@@ -69,7 +69,8 @@ cd /내/프로젝트 && engsys setup
 | 명령 | 동작 |
 |---|---|
 | `engsys check` | 프로젝트의 명령 실행 없이 계약에 선언된 것 전부 판정 |
-| `engsys verify` | `check` 후 프로젝트가 선언한 명령 실행 |
+| `engsys verify` | `check` 후 프로젝트가 선언한 명령 실행, 명령이 남긴 시험 report 판정 |
+| `engsys verify --group unit` | 시험 group 하나만 실행·판정 |
 | `engsys verify --push` | push가 쓰는 branch의 이름과 각 branch 마지막 commit 검사. `pre-push` hook이 호출 |
 | `engsys doctor` | hook과 고정 revision의 동작 여부 보고. 변경 없음 |
 | `engsys upgrade` | 내 `engsys`로 프로젝트 판정. `--apply` 시 그 revision으로 고정 |
@@ -129,6 +130,53 @@ documentation:
 - 전체 key와 쓸 수 있는 값: [`lib/project.rules`](lib/project.rules)
 - 지원 문법: YAML의 일부 — 들여쓴 key와 목록, 한 줄에 쓴 값, `[a, b]`. 주석은 별도 줄에만. 그 밖의 표기는 줄 번호와 함께 거절(건너뛴 선언은 통과한 것처럼 보이기 때문)
 - OS마다 명령이 다를 때(Python 가상환경 등): `verify` 옆에 `verify-macos`·`verify-linux`·`verify-windows` 추가
+
+### 시험
+
+- 배경: 명령은 돌려야 할 시험 파일을 열지 않고도 통과 가능 → 시험 파일마다 무엇이 돌리는지 `tests`에 선언
+
+```yaml
+tests:
+  unit:
+    paths: ['src/', 'tests/unit/']
+    # commands.verify 가 쓰는 JUnit XML
+    report: 'reports/unit.xml'
+  web:
+    paths: ['web/']
+    command: 'cd web && npm test'
+    report: 'web/reports/unit.xml'
+  integration:
+    paths: ['tests/integration/']
+    ci-job: 'integration'
+  e2e:
+    paths: ['tests/e2e/']
+    not-automatic: '실제 휴대폰 필요, 배포 전 수동 실행'
+```
+
+| group마다 하나 | 뜻 |
+|---|---|
+| `report` | `verify`가 이 파일 삭제 → 이 파일을 쓰는 명령 실행 → 바로 판독. group의 모든 파일에 실제로 돈 시험 필요. group마다 다른 파일, Git ignore 대상이어야 함 |
+| `ci-job` | CI job이 실행. 확인 범위: `.github/workflows`나 `.gitlab-ci.yml`에 job이 정의돼 있는지 |
+| `not-automatic` | 자동 실행 없음과 그 이유 |
+
+- 이름으로 찾는 시험: Python·JavaScript·TypeScript. 어느 group에도 없으면 `engsys check` 실패
+  - `test_*.py`, `*_test.py`, `tests.py`
+  - `*.test.ts`, `*-test.ts`, `*_test.ts`, `test.ts`, `test` 대신 `spec`인 이름, `__tests__/` 안의 모든 스크립트
+- 그 밖의 이름(`test/cart.js`, `check.bats`): 자동으로 찾지 못함 → `paths`에 직접 지정, 언어 무관
+
+| 경로 | 가리키는 시험 |
+|---|---|
+| `'tests/'` | 그 아래에서 이름으로 찾은 시험 |
+| `'test/cart.js'` | 그 파일 |
+| `'tests/*.bats'` | 맞는 파일 전부. `*`는 `/`를 포함한 모든 글 |
+
+- 경로가 겹칠 때: 더 긴 쪽 우선 → 넓은 group에서 파일 하나만 분리 가능
+- report의 조건: 시험마다 어느 파일의 것인지 표시. 작성 기능은 많은 시험 도구에 내장
+
+```sh
+pytest --junitxml=reports/unit.xml
+vitest run --reporter=default --reporter=junit --outputFile.junit=reports/unit.xml
+```
 
 ### 커밋, branch, merge request
 
@@ -209,8 +257,8 @@ git clone --quiet https://github.com/pis-o-cake/engineering-system "$HOME/engine
 - 시험의 전제: `python3`. 프로젝트에는 불필요
 
 ```sh
-sh tests/test-all.sh       # 전체 시험, 여러 개 동시 실행
-bin/engsys verify          # 이 저장소의 계약 검사 후 시험
+sh tests/run.sh      # 전체 시험, 여러 개 동시 실행
+bin/engsys verify    # 이 저장소의 계약 검사 후 시험
 ```
 
 - `pre-push` hook이 두 번째 명령 실행. CI 없음 → 통과는 개발자 컴퓨터에서 얻은 결과
