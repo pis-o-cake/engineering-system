@@ -88,6 +88,14 @@ write_report archived "$complete_body"
 accept
 grep -Fq '1 assigned documents, 0 findings' "$temporary/result"
 
+# Git 이 따옴표로 감싸 적는 이름의 문서도 검사한다.
+for name in '따옴표".md' 'back\slash.md' '두 단어.md'; do
+  cp "$report" "$project/docs/reports/$name"
+  accept
+  grep -Fq '2 assigned documents, 0 findings' "$temporary/result"
+  rm "$project/docs/reports/$name"
+done
+
 # 필수 metadata 가 비면 실패한다.
 sed '/^observed:/d' "$report" >"$report.tmp" && mv "$report.tmp" "$report"
 reject

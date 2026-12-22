@@ -192,7 +192,8 @@ if [ -n "$single_path" ]; then
   esac
   printf '%s\n' "$single_path" >"$work/paths"
 else
-  git -c core.quotePath=false ls-files --cached --others --exclude-standard \
+  # -z 가 없으면 Git 이 따옴표가 든 이름을 다르게 적어, 그 문서를 말없이 놓친다.
+  git ls-files -z --cached --others --exclude-standard | tr '\0' '\n' \
     | LC_ALL=C sort -u >"$work/paths"
 fi
 
