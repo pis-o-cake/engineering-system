@@ -51,6 +51,11 @@ class ReadingTest(unittest.TestCase):
              ["a list", "a[1] value x, y", "a[2] value z", "b list", "c keys"]),
             # key 뒤의 빈칸과 CRLF, 한 줄을 차지하는 주석은 뜻을 바꾸지 않는다.
             ("# c\n\na:  \r\n  # c\r\n  b: 'x'\r\n", ["a keys", "a.b value x"]),
+            # 편집기와 YAML 도구가 파일의 맨 앞에 더하는 것도 그렇다.
+            ("---\na: 'x'\n", ["a value x"]),
+            ("# c\n--- \na: 'x'\n", ["a value x"]),
+            ("\ufeffa: 'x'\n", ["a value x"]),
+            ("\ufeff---\r\na: 'x'\r\n", ["a value x"]),
         ):
             with self.subTest(text=text):
                 rows = [row.split("\t") for row in flat(text).splitlines()]
@@ -67,8 +72,10 @@ class ReadingTest(unittest.TestCase):
             ("a: ''\n", 1, "an empty value"),
             ("a: ['x', '']\n", 1, "an empty value"),
             ("a: 'x'\nb: 'y'\na: 'z'\n", 3, "a is already declared on line 1"),
-            ("a: |\n  x\n", 1, "write it in single quotes"),
-            ("a: {b: c}\n", 1, "write it in single quotes"),
+            ("a: |\n  x\n", 1, "write it on one line"),
+            ("a: >\n  x\n", 1, "write it on one line"),
+            ("a: {b: c}\n", 1, "give each key its own line"),
+            ("a: [{b: c}]\n", 1, "give each key its own line"),
             ("a: b: c\n", 1, "write it in single quotes"),
             ("a: null\n", 1, "write it in single quotes"),
             ("a: *b\n", 1, "write it in single quotes"),
@@ -77,6 +84,9 @@ class ReadingTest(unittest.TestCase):
             ("a: 'x' y\n", 1, "text after the value"),
             ("a: ['x',\n  'y']\n", 1, "a list in brackets ends on the line it starts"),
             ("a:\n\tb: 'x'\n", 2, "a tab"),
+            ("a: 'x\ty'\n", 1, "a tab"),
+            ("---\n---\na: 'x'\n", 2, "expected key: value"),
+            ("a: 'x'\n---\nb: 'y'\n", 2, "expected key: value"),
             ("a: ['x' y]\n", 1, "text after the value"),
             ("a:\n    b: 'x'\n  c: 'y'\n", 3, "nothing above has this indentation"),
             ("a: 'x'\n  b: 'y'\n", 2, "nothing above has this indentation"),
@@ -105,16 +115,17 @@ vcs:
   branch:
     roles:
       - role: 'production'
+    protected: 'main'
   merge-request: 'main'
   tracker:
-    provider: 'jira'
+    provider: 'github|gitlab'
     project: 'x'
     agent:
       accept-risk: 'allowed'
 documentation:
   authoring:
     assign: []
-    exempt: ['../x', '/x', 'a/../b', '..x/y']
+    exempt: ['../x', '/x', 'a/../b', './a', 'a//b', 'a/.', '..x/y', '.x/y.z', 'a/']
   generated:
     - output: 'x'
 """)
@@ -126,18 +137,23 @@ documentation:
             "subject-language, subject-ending, scopes",
             "line 8: vcs.commit.subject-ending is nouns; it must be noun or imperative",
             "line 9: vcs.commit.subject-language needs one value",
-            "line 13: vcs.merge-request needs keys under it",
-            "line 15: vcs.tracker.provider is jira; it must be github or gitlab",
-            "line 18: vcs.tracker.agent.accept-risk is allowed; it must be ask",
-            "line 22: documentation.authoring.exempt[1] must stay inside the project: ../x",
-            "line 22: documentation.authoring.exempt[2] must stay inside the project: /x",
-            "line 22: documentation.authoring.exempt[3] must stay inside the project: a/../b",
+            "line 13: vcs.branch.protected needs a list",
+            "line 14: vcs.merge-request needs keys under it",
+            # 규칙은 a|b 로 적지만 그대로 옮겨 쓰면 값이 아니다.
+            "line 16: vcs.tracker.provider is github|gitlab; it must be github or gitlab",
+            "line 19: vcs.tracker.agent.accept-risk is allowed; it must be ask",
+            *(f"line 23: documentation.authoring.exempt[{number}] needs a plain path inside the project, "
+              f"such as docs/adr: {path}"
+              for number, path in enumerate(("../x", "/x", "a/../b", "./a", "a//b", "a/."), 1)),
             "line 3: commands.verify is missing",
             "line 12: vcs.branch.roles[1].branch is missing",
-            "line 20: documentation.authoring.assign[1] is missing",
-            "line 24: documentation.generated[1].command is missing",
+            "line 21: documentation.authoring.assign[1] is missing",
+            "line 25: documentation.generated[1].command is missing",
         ]))
-        self.assertEqual(violations(""), "  commands is missing\n")
+        # 셸이 넘기는 빈 계약은 빈 줄 하나다.
+        for nothing in ("", "\n"):
+            run = awk("contract-rules.awk", str(ROOT / "lib/project.rules"), text=nothing)
+            self.assertEqual(run.stdout.decode(), "  commands is missing\n")
 
     def test_accepts_every_key_it_names(self):
         """규칙에 적은 key 를 모두 쓴 계약이 통과해야 규칙끼리 어긋나지 않은 것이다."""
@@ -188,6 +204,14 @@ class DeclarationTest(unittest.TestCase):
              if re.search(r"contract_(has|values|rows|pairs) ", line)]
 
     def test_every_key_is_read(self):
+        # 변수로 읽는 key 는 그 변수에 들어가는 이름으로 바꿔 놓아야 읽지 않는 key 가 드러난다.
+        tracker = flat((ROOT / "packages/vcs-gov/tracker-contract.yaml").read_text(encoding="utf-8"))
+        names = {"$permission": re.findall(r"^agent-permissions\.defaults\.([\w-]+)\t", tracker, re.M),
+                 "$verify_key": ["verify"]}
+        self.assertTrue(all(names.values()))
+        calls = [call.replace(variable, name) for call in self.calls
+                 for variable in ([variable for variable in names if variable in call] or [""])
+                 for name in names.get(variable, [""])]
         rules = keys("project.rules")
         for key in rules:
             if any(other.startswith(key + ".") for other in rules):
@@ -196,11 +220,10 @@ class DeclarationTest(unittest.TestCase):
             owner, _, name = key.rpartition(".")
             owner = re.escape(owner.removesuffix("[]"))
             reads = (rf"contract_(has|values) .*{re.escape(key)}(?![\w.\[-])",
-                     rf"contract_(has|values) .*{owner}\.\$",
                      rf"contract_rows .*{owner} .*\b{re.escape(name)}\b",
                      rf"contract_pairs .*{owner}(?![\w.\[-])")
             with self.subTest(key=key):
-                self.assertTrue(any(re.search(read, call) for read in reads for call in self.calls))
+                self.assertTrue(any(re.search(read, call) for read in reads for call in calls))
 
     def test_every_key_the_code_asks_for_exists(self):
         """없는 path 를 물으면 답이 비고, 그 검사는 조용히 돌지 않는다."""
@@ -253,27 +276,43 @@ class CommandTest(unittest.TestCase):
                        "line 4: engsys reads no key project"):
             self.assertIn(reason, run.stderr)
 
-    def test_no_command_takes_an_unreadable_contract_for_an_empty_one(self):
-        self.contract.write_text("commands:\n  verify: 'true'\nvcs:  # c\n  commit: {}\n", encoding="utf-8")
+    def test_no_command_works_with_a_broken_contract(self):
+        """읽지 못한 선언을 없는 것으로 보거나 잘못 적은 값을 그대로 쓰면 그 검사가 말없이 빠진다."""
         body = self.project / "body.md"
         body.write_text("anything\n", encoding="utf-8")
         request = json.dumps({"tool_name": "Bash", "cwd": str(self.project),
                               "tool_input": {"command": "gh pr create --body-file body.md"}})
-        for arguments in (("check",), ("verify",), ("upgrade", "--apply"), ("doctor",), ("docs", "check"),
-                          ("docs", "new", "--type", "guide", "x"), ("vcs", "check-message", str(body)),
-                          ("vcs", "check-merge-request", str(body)), ("vcs", "check-branch", "--branch", "x"),
-                          ("vcs", "base-branch"), ("vcs", "settings"), ("vcs", "tracker")):
-            with self.subTest(arguments=arguments):
-                run = self.engsys(*arguments)
-                self.assertNotEqual(run.returncode, 0, run.stdout)
-                self.assertIn("run: engsys check" if arguments == ("doctor",) else "line 3: a comment after a value",
-                              run.stderr)
-                self.assertNotIn("declares no", run.stdout + run.stderr)
+        for broken, reason in (
+            ("vcs:  # c\n  commit: {}\n", "line 3: a comment after a value"),
+            ("vcs:\n  commit: {}\n  merge-request: {}\ndocumentation:\n  authoring:\n    assign: ['docs']\n",
+             "line 8: documentation.authoring.assign[1] needs keys under it"),
+        ):
+            self.contract.write_text("commands:\n  verify: 'true'\n" + broken, encoding="utf-8")
+            for arguments in (("check",), ("verify",), ("upgrade", "--apply"), ("doctor",), ("docs", "check"),
+                              ("docs", "new", "--type", "guide", "x"), ("vcs", "check-message", str(body)),
+                              ("vcs", "check-merge-request", str(body)), ("vcs", "check-branch", "--branch", "x"),
+                              ("vcs", "base-branch"), ("vcs", "settings"), ("vcs", "tracker")):
+                with self.subTest(broken=broken, arguments=arguments):
+                    run = self.engsys(*arguments)
+                    self.assertNotEqual(run.returncode, 0, run.stdout)
+                    self.assertIn("run: engsys check" if arguments == ("doctor",) else reason, run.stderr)
+                    self.assertNotIn("declares no", run.stdout + run.stderr)
         # hook 은 요청을 막는 답을 내고 정상으로 끝난다.
+        self.contract.write_text("commands:\n  verify: 'true'\nvcs:  # c\n  commit: {}\n", encoding="utf-8")
         run = self.engsys("vcs", "merge-request-hook", text=request)
         reply = json.loads(run.stdout)["hookSpecificOutput"]
         self.assertEqual(reply["permissionDecision"], "deny")
         self.assertIn("line 3: a comment after a value", reply["permissionDecisionReason"])
+
+    def test_a_project_named_like_an_assignment_is_read(self):
+        """awk 는 a=1/project.yaml 이라는 인자를 파일이 아니라 변수 대입으로 읽고 표준 입력을 기다린다."""
+        named = self.project / "a=1"
+        (named / ".engsys").mkdir(parents=True)
+        (named / ".engsys/project.yaml").write_text(
+            "commands:\n  verify: 'true'\nvcs:\n  branch:\n    naming: ['feat/*']\n", encoding="utf-8")
+        run = subprocess.run([*ENGSYS, "vcs", "check-branch", "--project", "a=1", "--branch", "wip"], input="",
+                             text=True, encoding="utf-8", capture_output=True, env=ENVIRONMENT, cwd=self.project)
+        self.assertEqual(run.returncode, 1, run.stderr)
 
 
 if __name__ == "__main__":

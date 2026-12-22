@@ -49,7 +49,7 @@ contract_has "$standard" "types.$type_name" || fail "unknown document type: $typ
 
 # 배정한 경로가 있으면 그것이 이 유형의 자리다. 없으면 --path 로 받는다.
 if [ -z "$destination" ] && [ -f "$project/.engsys/project.yaml" ]; then
-  declared=$(read_contract "$project/.engsys/project.yaml") || exit 2
+  declared=$(project_contract "$project") || exit 2
   destination=$(contract_rows "$declared" documentation.authoring.assign type path \
     | awk -F '\t' -v want="$type_name" '$1 == want && $2 !~ /[*?]/ && !found++ { print $2 }')
 fi

@@ -18,13 +18,15 @@ Schemas, the Python validators and the readers inside the scripts are removed.
 - It accepts a part of YAML: indented keys and lists, values on one line and `[a, b]`. It rejects the
   rest and names the line. What it accepts means the same as in YAML.
 - `lib/project.rules` and `lib/lock.rules` say which keys exist, which are required, which values a
-  key takes and which values are paths inside the project. `engsys check` reports every violation at
-  once.
+  key takes and which values are paths inside the project. Every command that uses the project's
+  contract applies the rules first and reports every violation at once. A misspelt declaration would
+  otherwise read as a missing one, and its check would stay silent.
 - A key is in the list only if a script reads it. `project`, `documentation.policy`,
   `documentation.architecture` and `documentation.lifecycle` are therefore removed, together with the
   `init` options that wrote them. Only `commands.verify` is required.
 - `vcs.commit.subject-language` is now checked. With `ko` a subject needs Hangul, and with `en` it
-  must have none. A missing `subject-ending` is no longer read as `noun`.
+  must have none. `init --detect` writes a language only if four in five of the last 50 subjects
+  follow it. A missing `subject-ending` is no longer read as `noun`.
 - `engsys vcs check-tracker` is removed, because `engsys check` applies the same rules.
 
 ## Context and constraints
@@ -54,8 +56,9 @@ dependency, so the reader is awk.
 
 ## Consequences
 
-- A project that adopts this revision deletes the removed keys. `engsys check` names each one with its
-  line.
+- A project that adopts this revision deletes the removed keys. `engsys upgrade` names each one with
+  its line before it writes the lock.
+- A contract that breaks a rule stops commits as well as pushes until it is corrected.
 - A contract may use any consistent indentation and may be saved with CRLF line endings.
 - A new key needs a line in `lib/project.rules` and a script that reads it. `tests/test-contract.py`
   fails if one of them is missing, or if a script asks for a key that does not exist.

@@ -29,6 +29,12 @@ function rule_of(path,    part, parts, i, here, is_list, next_key) {
   return here
 }
 
+function one_of(value, choice_list,    i, choice, total) {
+  total = split(choice_list, choice, "|")
+  for (i = 1; i <= total; i++) if (choice[i] == value) return 1
+  return 0
+}
+
 function owner_of(path) { sub(/\.?[^.]*$/, "", path); return path }
 
 # 그 자리에 쓸 수 있는 key 들이다.
@@ -58,6 +64,9 @@ NR == FNR {
   next
 }
 
+# 아무것도 선언하지 않은 계약은 빈 줄 하나로 온다.
+$0 == "" { next }
+
 {
   # FS 를 파일마다 바꾸면 첫 줄에 적용하지 않는 awk 가 있다.
   split($0, column, "\t")
@@ -79,12 +88,14 @@ NR == FNR {
     next
   }
   if (kind != "value") { place[++places] = path; place_rule[places] = here; place_line[places] = line }
-  if (here in choices && !index("|" choices[here] "|", "|" value "|")) {
+  if (here in choices && !one_of(value, choices[here])) {
     allowed = choices[here]
     gsub(/\|/, " or ", allowed)
     report(line, path " is " value "; it must be " allowed)
   }
-  if (here in inside && (value ~ /^\// || value ~ /(^|\/)\.\.(\/|$)/)) report(line, path " must stay inside the project: " value)
+  # . 이나 // 가 든 경로는 저장소의 어느 파일과도 맞지 않아, 배정이 말없이 사라진다.
+  if (here in inside && (value ~ /^\// || value ~ /\/\// || value ~ /(^|\/)\.\.?(\/|$)/))
+    report(line, path " needs a plain path inside the project, such as docs/adr: " value)
 }
 
 END {

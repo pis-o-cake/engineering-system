@@ -36,10 +36,9 @@ contract="$system_root/packages/vcs-gov/commit-contract.yaml"
 [ -f "$contract" ] || fail_usage "commit contract is missing: $contract"
 [ -d "$project" ] || fail_usage "project does not exist: $project"
 project=$(CDPATH= cd -- "$project" && pwd -P)
-declaration="$project/.engsys/project.yaml"
-[ -f "$declaration" ] || exit 0
+[ -f "$project/.engsys/project.yaml" ] || exit 0
 . "$system_root/lib/contract.sh"
-declared=$(read_contract "$declaration") || exit 2
+declared=$(project_contract "$project") || exit 2
 # merge-request 를 선언하지 않은 프로젝트는 판정 대상이 아니다. 선언이 없으면 도구는 답하지 않는다.
 contract_has "$declared" vcs.merge-request || exit 0
 standard=$(read_contract "$contract") || exit 2

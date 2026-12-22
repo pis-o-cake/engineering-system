@@ -17,7 +17,7 @@ usage() {
 Usage:
   engsys docs check [--project <directory>] [--path <document>]
 
-  --path checks one document and skips the contract check. An unassigned path is not an error.
+  --path checks one document. An unassigned path is not an error.
 
 Types come from packages/docs-gov/document-types.yaml at the locked revision. Path assignments,
 deferrals, and exemptions come from documentation.authoring in the project contract.
@@ -42,7 +42,7 @@ types_file="$system_root/packages/docs-gov/document-types.yaml"
 project=$(CDPATH= cd -- "$project" && pwd -P)
 [ -f "$project/.engsys/project.yaml" ] || fail "project contract not found: $project/.engsys/project.yaml"
 . "$system_root/lib/contract.sh"
-declared=$(read_contract "$project/.engsys/project.yaml") || exit 2
+declared=$(project_contract "$project") || exit 2
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' 0

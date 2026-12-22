@@ -35,8 +35,10 @@ function quoted(text,    quote, value, at) {
 function plain(text) {
   sub(/ +$/, "", text)
   if (text ~ /(^| )#/) fail(NR, "a comment after a value; give the comment its own line")
+  if (text ~ /^[|>]/) fail(NR, "a value over several lines; write it on one line")
+  if (text ~ /^[{]/) fail(NR, "keys in braces; give each key its own line")
   # 따옴표가 없으면 YAML 이 글이 아닌 것으로 읽는 표기다.
-  if (text ~ /^[][{}&*!|>%@`,"']/ || text ~ /^[-?:]( |$)/ || text ~ /:( |$)/ || text ~ /^(~|null|Null|NULL)$/)
+  if (text ~ /^[][}&*!%@`,"']/ || text ~ /^[-?:]( |$)/ || text ~ /:( |$)/ || text ~ /^(~|null|Null|NULL)$/)
     fail(NR, "engsys cannot read this value; write it in single quotes")
   return text
 }
@@ -91,8 +93,12 @@ function enter(path, indent, kind, line) {
 BEGIN { depth = 0; block[0] = ""; at[0] = 0; form[0] = "keys" }
 
 {
+  # 줄 끝의 CR 과 파일 맨 앞의 BOM 은 Windows 의 편집기가 더한다. BOM 은 awk 마다 세 글자이거나 한 글자다.
   sub(/\r$/, "")
+  if (NR == 1 && index($0, "\357\273\277") == 1) $0 = substr($0, length("\357\273\277") + 1)
   if ($0 ~ /^[ \t]*(#|$)/) next
+  # 첫 선언 앞의 --- 는 YAML 의 시작 표시다.
+  if (!started++ && $0 ~ /^--- *$/) next
   if (index($0, "\t")) fail(NR, "a tab; use spaces")
   match($0, /^ */)
   indent = RLENGTH

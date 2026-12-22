@@ -111,6 +111,43 @@ declared "subject-ending: 'imperative'"
 declared "target: 'main'"
 declared "model: 'single-main'"
 
+# 선언한 언어가 아닌 커밋은 막힌다. 지금까지의 커밋이 고루 따르지 않는 언어는 선언하지 않는다.
+language_of() {
+  new_project "history-$1"
+  printf 'check:\n\techo ok\n' >"$project/Makefile"
+  shift
+  for subject in "$@"; do git -C "$project" commit -q --allow-empty -m "$subject"; done
+  init --detect
+  "$system_root/bin/engsys" check --project "$project" >/dev/null
+  sed -n "s/^    subject-language: '\(.*\)'$/\1/p; s/^  commit: {}$/none/p" "$project/.engsys/project.yaml"
+}
+[ "$(language_of empty)" = none ]
+[ "$(language_of mixed 'feat: 검색 추가' 'fix: keep the order' 'fix: 정렬 수정')" = none ]
+# 예외 몇 개가 나머지를 막거나 바꾸지 않는다. 병합 커밋의 제목은 Git 이 짓는다.
+[ "$(language_of korean 'chore: initial commit' 'feat: 검색 추가' 'fix: 정렬 수정' 'fix: 오류 수정' 'docs: 설명 추가')" = ko ]
+[ "$(language_of english 'docs: 설명 추가' 'feat: add' 'fix: keep' 'fix: drop' 'docs: say why')" = en ]
+new_project merges
+printf 'check:\n\techo ok\n' >"$project/Makefile"
+git -C "$project" commit -q --allow-empty -m 'feat: 검색 추가'
+for topic in one two three; do
+  git -C "$project" switch -q -c "$topic"
+  git -C "$project" commit -q --allow-empty -m 'fix: 정렬 수정'
+  git -C "$project" switch -q -
+  git -C "$project" merge -q --no-ff --no-edit "$topic"
+done
+init --detect
+declared "subject-language: 'ko'"
+
+# init 이 쓴 계약은 engsys 가 읽을 수 있어야 한다. 탭과 줄바꿈이 든 값은 쓰기 전에 거절한다.
+new_project unreadable-value
+for value in "$(printf 'a\tb')" "$(printf 'a\nb')"; do
+  if init --verify "$value" || init --verify true --generated docs/x.md "$value"; then
+    printf 'init wrote a value that engsys cannot read\n' >&2; exit 1
+  fi
+  grep -Fq 'one line without tabs' "$temporary/result"
+  [ ! -e "$project/.engsys" ]
+done
+
 # --hooks 는 gate 를 쓰고 등록한다. 기존 파일과 설정은 건드리지 않는다.
 new_project hooked-project
 printf 'check:\n\techo ok\n' >"$project/Makefile"

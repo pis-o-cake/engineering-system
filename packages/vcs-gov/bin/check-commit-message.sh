@@ -34,11 +34,10 @@ contract="$system_root/packages/vcs-gov/commit-contract.yaml"
 [ -f "$contract" ] || fail_usage "commit contract is missing: $contract"
 [ -d "$project" ] || fail_usage "project does not exist: $project"
 project=$(CDPATH= cd -- "$project" && pwd -P)
-declaration="$project/.engsys/project.yaml"
-[ -f "$declaration" ] || exit 0
+[ -f "$project/.engsys/project.yaml" ] || exit 0
 
 . "$system_root/lib/contract.sh"
-declared=$(read_contract "$declaration") || exit 2
+declared=$(project_contract "$project") || exit 2
 contract_has "$declared" vcs.commit || exit 0
 standard=$(read_contract "$contract") || exit 2
 
@@ -78,8 +77,8 @@ reject() {
 printf '%s' "$header" | grep -Eq "^($(printf '%s\n' "$types" | paste -sd '|' -))(\([a-z0-9-]+\))?!?: .+" \
   || reject "헤더가 <type>(<scope>): <subject> 형식이 아니다"
 
-# 선언한 scope 목록이 있으면 그 안에서만 쓴다. 새 scope 는 선언에 추가한다.
-if [ -s "$work/scopes" ]; then
+# 선언한 scope 목록이 있으면 그 안에서만 쓴다. 빈 목록이면 scope 를 쓰지 않는다. 새 scope 는 선언에 추가한다.
+if contract_has "$declared" vcs.commit.scopes; then
   case "$header" in
     *'('*')'*)
       used=${header#*\(}
@@ -102,8 +101,10 @@ fi
 
 case "$subject" in *.) reject 'subject 끝에 마침표를 붙이지 않는다' ;; esac
 
-# 한글이 한 글자라도 있으면 한국어로 본다. 바이트로 찾으므로 locale 에 기대지 않는다.
-if printf '%s' "$subject" | LC_ALL=C grep -q "$(printf '[\352-\355][\200-\277][\200-\277]')"; then
+# 한글이 한 글자라도 있으면 한국어로 본다. 바이트로 찾으므로 locale 에 기대지 않는다. 뒤의 것은 macOS 의
+# 파일 이름처럼 자모로 풀어 쓴 한글이다.
+if printf '%s' "$subject" | LC_ALL=C grep -q -e "$(printf '[\352-\355][\200-\277][\200-\277]')" \
+    -e "$(printf '\341[\204-\207][\200-\277]')"; then
   [ "$language" != en ] || reject 'subject 를 영어로 쓴다. 프로젝트가 vcs.commit.subject-language 를 en 으로 선언했다'
 else
   [ "$language" != ko ] || reject 'subject 를 한국어로 쓴다. 프로젝트가 vcs.commit.subject-language 를 ko 로 선언했다'

@@ -128,6 +128,21 @@ accept 'fix(chat): drop the stale render guard
 '
 accept 'fix(chat): 렌더링 누락을 수정한다
 '
+# macOS 의 파일 이름처럼 자모로 풀어 쓴 한글도 한글이다. 아래는 "가나" 다.
+declare_commit "    subject-language: 'ko'\n"
+accept "docs(chat): $(printf '\341\204\200\341\205\241\341\204\202\341\205\241')
+"
+# 빈 목록은 선언하지 않은 것이 아니라 쓸 수 있는 것이 없다는 선언이다.
+{ cat "$temporary/contract"; printf 'vcs:\n  commit:\n    scopes: []\n  branch:\n    naming: []\n'; } \
+  >"$project/.engsys/project.yaml"
+reject 'fix(chat): 렌더링 누락 수정
+' '선언하지 않은 scope 다: chat'
+accept 'fix: 렌더링 누락 수정
+'
+if "$system_root/bin/engsys" vcs check-branch --project "$project" --branch feat/x >"$temporary/out" 2>&1; then
+  printf 'An empty list of branch names accepted a name\n' >&2; exit 1
+fi
+declare_commit ''
 
 # MR 본문 절 제목은 계약이 정본이다. template 이 그것과 어긋나면 작성자가 둘 중 하나를 고른다.
 contract="$system_root/packages/vcs-gov/commit-contract.yaml"

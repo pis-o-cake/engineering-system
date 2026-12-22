@@ -29,7 +29,7 @@ system_root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 . "$system_root/lib/contract.sh"
 [ -d "$project" ] || fail_usage "project does not exist: $project"
 [ -f "$project/.engsys/project.yaml" ] || exit 0
-declared=$(read_contract "$project/.engsys/project.yaml") || exit 2
+declared=$(project_contract "$project") || exit 2
 contract_has "$declared" vcs.tracker || exit 0
 standard=$(read_contract "$system_root/packages/vcs-gov/tracker-contract.yaml") || exit 2
 

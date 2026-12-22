@@ -53,8 +53,10 @@ while IFS=$separator read -r tool action directory body title; do
   project_dir=$(CDPATH= cd -- "$directory/${cdup:-.}" && pwd -P)
   contract="$project_dir/.engsys/project.yaml"
   [ -f "$contract" ] || continue
-  unreadable=$(read_contract "$contract" 2>&1 >/dev/null) || deny "$unreadable"
-  contract_has "$(read_contract "$contract")" vcs.merge-request || continue
+  # 여기서 읽지 못하는 계약도 그 저장소가 잠근 revision 은 읽을 수 있다. 선언한 것으로 보고 거기에 맡긴다.
+  if declared=$(read_contract "$contract" 2>/dev/null); then
+    contract_has "$declared" vcs.merge-request || continue
+  fi
 
   case "$tool" in
     glab) form='-d "$(cat <path>)"' inline='-d' ;;

@@ -30,9 +30,9 @@ system_root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 . "$system_root/lib/contract.sh"
 [ -d "$project" ] || fail_usage "project does not exist: $project"
 [ -f "$project/.engsys/project.yaml" ] || exit 0
-declared=$(read_contract "$project/.engsys/project.yaml") || exit 2
+declared=$(project_contract "$project") || exit 2
+contract_has "$declared" vcs.branch.naming || exit 0
 patterns=$(contract_values "$declared" 'vcs.branch.naming[]')
-[ -n "$patterns" ] || exit 0
 
 [ -n "$branch" ] || branch=$(git -C "$project" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
 # detached HEAD 는 이름이 없다. rebase 중이거나 tag 를 본 상태라 판정 대상이 아니다.

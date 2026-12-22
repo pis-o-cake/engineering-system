@@ -124,8 +124,9 @@ and the reviewer of the change.
 ## Constraints and sources
 
 - A project needs no YAML library. The reader accepts a part of YAML and rejects the rest, so what it
-  prints means the same as the file. This repository's tests check that a script reads every key in
-  `lib/project.rules`, and that every key a script asks for exists.
+  prints means the same as the file. Every command that uses the project's contract checks it against
+  `lib/project.rules` first. This repository's tests check that a script reads every key in that
+  list, and that every key a script asks for exists.
 - A check that could not run is a failure: a missing `engsys` at push time, a locked revision that
   cannot be prepared, or a working tree that differs from the commit to send
   ([ADR 0013](../adr/0013-the-push-gate-judges-the-commit-it-sends.md),

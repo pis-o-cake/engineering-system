@@ -37,11 +37,10 @@ contract="$system_root/packages/vcs-gov/commit-contract.yaml"
 [ -f "$contract" ] || fail_usage "commit contract is missing: $contract"
 [ -d "$project" ] || fail_usage "project does not exist: $project"
 project=$(CDPATH= cd -- "$project" && pwd -P)
-declaration="$project/.engsys/project.yaml"
-[ -f "$declaration" ] || exit 0
+[ -f "$project/.engsys/project.yaml" ] || exit 0
 
 . "$system_root/lib/contract.sh"
-declared=$(read_contract "$declaration") || exit 2
+declared=$(project_contract "$project") || exit 2
 standard=$(read_contract "$contract") || exit 2
 work=$(mktemp -d)
 trap 'rm -rf "$work"' 0

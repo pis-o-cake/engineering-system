@@ -352,8 +352,12 @@ doctor() {
       "run: engsys check --project $project_dir"
   fi
 
-  # 읽지 못한 계약에서는 무엇을 선언했는지 알 수 없다. 위의 실패가 이유를 볼 명령을 이미 말했다.
-  contract=$(read_contract "$project_dir/.engsys/project.yaml" 2>/dev/null) || doctor_finish
+  # 위의 판정은 잠긴 revision 이 했다. 거기서 통과한 계약도 이 checkout 은 읽지 못할 수 있다. 무엇을 선언했는지
+  # 모르면 나머지를 볼 수 없으므로, 보지 않은 것을 문제가 없다고 하지 않는다.
+  if ! contract=$(read_contract "$project_dir/.engsys/project.yaml" 2>&1); then
+    doctor_report fail 'this engsys cannot read the contract, so it checked neither the hooks nor the lock' "$contract"
+    doctor_finish
+  fi
   if ! contract_has "$contract" vcs.commit; then
     doctor_report warn 'the contract declares no vcs.commit, so commit messages are not checked'
   elif commit_gate_works "$project_dir"; then
