@@ -1,106 +1,54 @@
 #!/bin/sh
 
+# 선언한 생성 문서의 명령은 하나도 빠짐없이 돈다. 앞의 명령이 무엇을 하든, 어떤 순서로 적든 같다.
 set -eu
 system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-test_dir=$(mktemp -d)
-trap 'rm -rf "$test_dir"' 0
+project=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
+trap 'rm -rf "$project"' 0
+git -C "$project" init -q
+"$system_root/bin/engsys" init --project "$project" --verify true >/dev/null 2>&1
+cp "$project/.engsys/project.yaml" "$project/contract"
 
-git -C "$test_dir" init -q
-"$system_root/bin/engsys" init --project "$test_dir" --verify 'true' \
-  --generated docs/generated.md 'false' >/dev/null
-cp "$test_dir/.engsys/project.yaml" "$test_dir/original.yaml"
-
-# Schema-valid mapping order must not remove the native check.
-python3 - "$test_dir" <<'PY'
-from pathlib import Path
-import sys
-
-root = Path(sys.argv[1])
-contract = root / '.engsys/project.yaml'
-text = contract.read_text(encoding='utf-8').replace(
-    "    - output: 'docs/generated.md'\n      command: 'false'",
-    "    - command: 'false'\n      output: 'docs/generated.md'",
-)
-# CRLF 로 저장하면 engsys 가 계약을 읽기 전에 줄바꿈으로 거부한다.
-with contract.open('w', encoding='utf-8', newline='\n') as handle:
-    handle.write(text)
-PY
-# 어느 단계가 깨졌는지 이름으로 남긴다. 조용히 종료하면 platform 차이를 좁힐 수 없다.
-fail() {
-  printf '%s\n' "$1" >&2
-  shift
-  [ "$#" -eq 0 ] || cat "$@" >&2
-  exit 1
+verify() {
+  { cat "$project/contract"; printf 'documentation:\n'; cat; } >"$project/.engsys/project.yaml"
+  "$system_root/bin/engsys" verify --project "$project" >"$project/out" 2>&1
 }
+fail() { printf '%s\n' "$1" >&2; cat "$project/out" >&2; exit 1; }
 
-python3 "$system_root/tools/validate-contract.py" --project-dir "$test_dir"
-"$system_root/bin/engsys" check --project "$test_dir" >"$test_dir/check.log" 2>&1 \
-  || fail 'check rejected a reordered generated record' "$test_dir/check.log"
-if "$system_root/bin/engsys" verify --project "$test_dir" >"$test_dir/verify.log" 2>&1; then
-  fail 'verify skipped a reordered generated command' "$test_dir/verify.log"
-fi
-grep -Fq 'Running generated document check: false' "$test_dir/verify.log" \
-  || fail 'verify did not name the generated command it ran' "$test_dir/verify.log"
-# Exercise record pairing, scalar quoting and unsupported input against the CLI.
-python3 - "$system_root" "$test_dir" <<'PY'
-from pathlib import Path
-import subprocess
-import sys
-
-system, root = map(Path, sys.argv[1:])
-contract = root / '.engsys/project.yaml'
-original = (root / 'original.yaml').read_text(encoding='utf-8')
-start = original.index('  generated:')
-end = original.index('  lifecycle:')
-def write(block):
-    # CRLF 로 저장하면 engsys 가 계약을 읽기 전에 줄바꿈으로 거부한다.
-    with contract.open('w', encoding='utf-8', newline='\n') as handle:
-        handle.write(original[:start] + block + original[end:])
-def cli(command):
-    # Windows 는 shebang 을 해석하지 않는다. launcher 는 언제나 sh 로 실행한다.
-    return subprocess.run(['sh', str(system / 'bin/engsys'), command, '--project', str(root)],
-                          text=True, capture_output=True)
-
-write('''  generated:
+verify <<'EOF' || fail 'verify rejected two generated documents'
+  generated:
     - command: "printf checked > first-marker"
       output: 'docs/first.md'
     -
       output: 'docs/second.md'
       command: 'printf ''quoted'' > second-marker'
-''')
-assert cli('verify').returncode == 0
-assert (root / 'first-marker').read_text(encoding='utf-8') == 'checked'
-assert (root / 'second-marker').read_text(encoding='utf-8') == 'quoted'
+EOF
+[ "$(cat "$project/first-marker") $(cat "$project/second-marker")" = 'checked quoted' ] \
+  || fail 'a generated command did not run'
 
-# 앞의 명령이 입력을 읽어도 뒤의 명령은 돈다. 목록을 입력으로 넘기면 나머지가 조용히 사라진다.
-write("""  generated:
+# 목록을 명령의 입력으로 넘기면 앞의 명령이 읽어 버려 나머지가 조용히 사라진다.
+if verify <<'EOF'
+  generated:
     - output: 'docs/first.md'
       command: 'cat >/dev/null'
     - output: 'docs/second.md'
       command: 'false'
-""")
-assert cli('verify').returncode != 0, 'a command that reads stdin hid the next one'
+EOF
+then fail 'a command that reads stdin hid the next one'; fi
+grep -Fq 'Running generated document check: false' "$project/out" || fail 'verify did not name the command it ran'
 
-# Indentless YAML sequences must have the same record semantics.
-write("  generated:\n  - command: 'true'\n    output: 'docs/generated.md'\n")
-assert cli('verify').returncode == 0
-invalid = [
-    "  generated:\n    - output: 'docs/generated.md'\n",
-    "  generated:\n    - output: '../outside.md'\n      command: 'true'\n",
-    "  generated:\n    - command: 'true'\n",
-    "  generated:\n    - output: 'docs/generated.md'\n      command: ''\n",
-    "  generated:\n    - output: 'docs/generated.md'\n      command: 'true'\n      command: 'false'\n",
-    "  generated:\n    - output: 'docs/generated.md'\n      command: |\n        false\n",
-    "  generated: [{output: docs/generated.md, command: false}]\n",
-    "  generated:\n",
-]
-for block in invalid:
-    write(block)
-    for command in ('check', 'verify'):
-        result = cli(command)
-        assert result.returncode != 0, (command, block, result.stdout)
+# 앞의 명령이 실패하면 뒤의 명령이 성공해도 통과가 아니다.
+if verify <<'EOF'
+  generated:
+    - output: 'docs/first.md'
+      command: 'false'
+    - output: 'docs/second.md'
+      command: 'true'
+EOF
+then fail 'a later command hid the failure of an earlier one'; fi
 
-write("  generated: []\n")
-assert cli('verify').returncode == 0
-print('ok generated records retain checks and reject unsupported input')
-PY
+verify <<'EOF' || fail 'verify rejected an empty list'
+  generated: []
+EOF
+
+printf 'ok every generated document command runs\n'

@@ -51,7 +51,6 @@ vcs:
       - 'auth'
       - 'chat'
 EOF
-python3 "$system_root/tools/validate-contract.py" project "$project/.engsys/project.yaml" >/dev/null
 "$system_root/bin/engsys" check --project "$project" >/dev/null
 
 accept 'fix(chat): 답변 마크다운 렌더링 누락 수정
@@ -107,13 +106,14 @@ accept 'fix(chat): 렌더링·스크롤 누락 수정
 '
 grep -Fq '커밋을 쪼갤 신호' "$temporary/err"
 
-# 종결 어미는 프로젝트가 고른 언어를 따라간다.
-python3 - "$project/.engsys/project.yaml" <<'PY'
-import sys
-path = sys.argv[1]
-text = open(path, encoding="utf-8").read().replace("subject-ending: 'noun'", "subject-ending: 'imperative'")
-open(path, "w").write(text)
-PY
+# 언어와 종결은 프로젝트가 고른다. 고르지 않은 것은 판정하지 않는다.
+reject 'fix(chat): drop the stale render guard
+' '한국어로 쓴다'
+declare_commit() {
+  { cat "$temporary/contract"; printf 'vcs:\n  commit:\n'; printf "    scopes: ['auth', 'chat']\n$1"; } \
+    >"$project/.engsys/project.yaml"
+}
+declare_commit "    subject-language: 'en'\n    subject-ending: 'imperative'\n"
 accept 'fix(chat): drop the stale render guard
 '
 # imperative 는 기계가 판정하지 않는다. 접미사 규칙은 정상 subject 를 막는다('shared').
@@ -121,6 +121,13 @@ accept 'fix(chat): rename the guard to shared
 '
 reject 'fix(chat): drop the stale render guard.
 ' 'imperative'
+reject 'fix(chat): 렌더링 누락 수정
+' '영어로 쓴다'
+declare_commit ''
+accept 'fix(chat): drop the stale render guard
+'
+accept 'fix(chat): 렌더링 누락을 수정한다
+'
 
 # MR 본문 절 제목은 계약이 정본이다. template 이 그것과 어긋나면 작성자가 둘 중 하나를 고른다.
 contract="$system_root/packages/vcs-gov/commit-contract.yaml"
@@ -164,7 +171,6 @@ cat >>"$project/.engsys/project.yaml" <<'EOF'
       - 'fix/*'
       - 'hotfix/*'
 EOF
-python3 "$system_root/tools/validate-contract.py" project "$project/.engsys/project.yaml" >/dev/null
 "$system_root/bin/engsys" check --project "$project" >/dev/null
 
 branch_check --branch feat/G1-1318-commit-contract

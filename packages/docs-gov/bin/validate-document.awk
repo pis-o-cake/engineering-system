@@ -1,18 +1,21 @@
-# Validate flattened rules and document facts in one process per document.
+# Validate one document's facts against document-types.yaml as lib/contract.awk prints it.
 # Filesystem reference checks remain in the POSIX shell caller.
 BEGIN { FS = "\t" }
 FNR == NR {
-  if ($1 == "alias") aliases[$2] = $3
-  if ($1 == "rule") {
-    known[$2] = 1
-    if ($3 == "statuses") { statuses[$2, $4] = 1; status_list[$2] = status_list[$2] $4 " " }
-    if ($3 == "required-frontmatter") required[$2, ++required_count[$2]] = $4
-    if ($3 == "frozen-status") frozen[$2, $4] = 1
-  }
-  if ($1 == "section") {
-    section_key[$2, ++section_count[$2]] = $4
-    section_pattern[$2, section_count[$2]] = $5
-  }
+  # types.<type>.statuses[1], types.<type>.sections[1].key, aliases.<old name>
+  if ($2 != "value") next
+  split($1, part, ".")
+  type = part[2]
+  if (part[1] == "aliases") aliases[type] = $3
+  if (part[1] != "types") next
+  field = part[3]
+  sub(/\[.*/, "", field)
+  known[type] = 1
+  if (field == "statuses") { statuses[type, $3] = 1; status_list[type] = status_list[type] $3 " " }
+  if (field == "required-frontmatter") required[type, ++required_count[type]] = $3
+  if (field == "frozen-status") frozen[type, $3] = 1
+  if (field == "sections" && part[4] == "key") section_key[type, ++section_count[type]] = $3
+  if (field == "sections" && part[4] == "pattern") section_pattern[type, section_count[type]] = $3
   next
 }
 $1 == "meta" && !($2 in metadata) { metadata[$2] = $3 }

@@ -38,9 +38,11 @@ contract="$system_root/packages/vcs-gov/commit-contract.yaml"
 project=$(CDPATH= cd -- "$project" && pwd -P)
 declaration="$project/.engsys/project.yaml"
 [ -f "$declaration" ] || exit 0
+. "$system_root/lib/contract.sh"
+declared=$(read_contract "$declaration") || exit 2
 # merge-request 를 선언하지 않은 프로젝트는 판정 대상이 아니다. 선언이 없으면 도구는 답하지 않는다.
-awk '/^vcs:$/ { in_vcs = 1; next } /^[A-Za-z]/ { in_vcs = 0 }
-  in_vcs && /^  merge-request:$/ { found = 1 } END { exit found ? 0 : 1 }' "$declaration" || exit 0
+contract_has "$declared" vcs.merge-request || exit 0
+standard=$(read_contract "$contract") || exit 2
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' 0
@@ -68,54 +70,9 @@ fi
 tr -d '\r' <"$body" >"$work/body"
 body="$work/body"
 
-unquote_awk='
-  function unq(text) {
-    gsub(/^[ \t]+|[ \t]+$/, "", text)
-    if (text ~ /^\047.*\047$/) { text = substr(text, 2, length(text) - 2); gsub(/\047\047/, "\047", text) }
-    return text
-  }'
-
-# merge-request 블록만 뽑아 "kind<TAB>value<TAB>message" 로 편다.
-awk "$unquote_awk"'
-  /^merge-request:$/ { in_mr = 1; next }
-  /^[a-z-]/ { in_mr = 0 }
-  !in_mr { next }
-  /^  section-heading-prefix:/ {
-    line = $0; sub(/^  section-heading-prefix:/, "", line); print "prefix\t" unq(line) "\t"; next
-  }
-  /^      heading:/ {
-    line = $0; sub(/^      heading:/, "", line); print "heading\t" unq(line) "\t"; next
-  }
-  /^      question:/ {
-    line = $0; sub(/^      question:/, "", line); print "question\t" unq(line) "\t"; next
-  }
-  /^  unresolved-needs-link:$/ { in_unresolved = 1; next }
-  /^  forbidden-body-contains:$/ { in_forbidden = 1; next }
-  /^  [a-z-]+:/ { in_forbidden = 0; in_unresolved = 0 }
-  in_unresolved && /^    section:/ {
-    line = $0; sub(/^    section:/, "", line); print "unresolved-section\t" unq(line) "\t"; next
-  }
-  in_unresolved && /^    message:/ {
-    line = $0; sub(/^    message:/, "", line); print "unresolved-message\t" unq(line) "\t"; next
-  }
-  in_unresolved && /^    signals:$/ { list = "unresolved-signal"; next }
-  in_unresolved && /^    link-patterns:$/ { list = "unresolved-link"; next }
-  in_unresolved && /^      - / { line = $0; sub(/^      - /, "", line); print list "\t" unq(line) "\t"; next }
-  in_forbidden && /^    - value:/ {
-    line = $0; sub(/^    - value:/, "", line); pending = unq(line); next
-  }
-  in_forbidden && /^      message:/ {
-    line = $0; sub(/^      message:/, "", line); print "forbidden\t" pending "\t" unq(line); next
-  }
-' "$contract" >"$work/contract"
-
-contract_values() { awk -F"$tab" -v k="$1" '$1 == k { print $2 }' "$work/contract"; }
-
-prefix=$(contract_values prefix | sed -n '1p')
-[ -n "$prefix" ] || prefix='## '
-contract_values heading >"$work/headings"
-contract_values question >"$work/questions"
-[ -s "$work/headings" ] || fail_usage 'the contract declares no merge-request sections'
+prefix=$(contract_values "$standard" merge-request.section-heading-prefix)
+contract_values "$standard" 'merge-request.sections[].heading' >"$work/headings"
+[ -n "$prefix" ] && [ -s "$work/headings" ] || fail_usage 'the contract declares no merge-request sections'
 
 findings=0
 report() {
@@ -162,14 +119,14 @@ while IFS= read -r heading; do
 done <"$work/headings"
 
 # 자동 생성 서명과 도구 표기는 본문에 넣지 않는다.
-awk -F"$tab" '$1 == "forbidden" { print $2 "\t" $3 }' "$work/contract" >"$work/forbidden"
+contract_rows "$standard" merge-request.forbidden-body-contains value message >"$work/forbidden"
 while IFS="$tab" read -r needle note; do
   [ -n "$needle" ] || continue
   grep -Fq -- "$needle" "$body" && report "$note: $needle"
 done <"$work/forbidden"
 
 # 후속 작업이 남았다고 쓰면서 어디서 추적하는지 적지 않으면 그 항목은 이 본문에서만 산다.
-unresolved_section=$(contract_values unresolved-section | sed -n '1p')
+unresolved_section=$(contract_values "$standard" merge-request.unresolved-needs-link.section)
 if [ -n "$unresolved_section" ] && grep -Fxq -- "$unresolved_section" "$work/present"; then
   awk -v prefix="$prefix" -v want="$unresolved_section" '
     index($0, prefix) == 1 {
@@ -178,21 +135,21 @@ if [ -n "$unresolved_section" ] && grep -Fxq -- "$unresolved_section" "$work/pre
     }
     inside { print }
   ' "$body" >"$work/unresolved-body"
-  contract_values unresolved-signal >"$work/signals"
+  contract_values "$standard" 'merge-request.unresolved-needs-link.signals[]' >"$work/signals"
   found_signal=
   while IFS= read -r signal; do
     [ -n "$signal" ] || continue
     grep -Fq -- "$signal" "$work/unresolved-body" && { found_signal=$signal; break; }
   done <"$work/signals"
   if [ -n "$found_signal" ]; then
-    contract_values unresolved-link >"$work/links"
+    contract_values "$standard" 'merge-request.unresolved-needs-link.link-patterns[]' >"$work/links"
     found_link=false
     while IFS= read -r pattern; do
       [ -n "$pattern" ] || continue
       grep -Fq -- "$pattern" "$work/unresolved-body" && { found_link=true; break; }
     done <"$work/links"
     [ "$found_link" = true ] \
-      || report "$(contract_values unresolved-message | sed -n '1p') (\"$found_signal\")"
+      || report "$(contract_values "$standard" merge-request.unresolved-needs-link.message) (\"$found_signal\")"
   fi
 fi
 
@@ -201,7 +158,7 @@ title_is_valid || title_code=1
 [ "$findings" -ne 0 ] || exit "$title_code"
 
 printf '\n  선언한 절 제목과 순서:\n' >&2
-paste -d"$tab" "$work/headings" "$work/questions" 2>/dev/null \
+contract_rows "$standard" merge-request.sections heading question \
   | awk -F"$tab" -v prefix="$prefix" '{ printf "    %s%s — %s\n", prefix, $1, $2 }' >&2
 printf '\n  계약: packages/vcs-gov/commit-contract.yaml 의 merge-request\n\n' >&2
 exit 1

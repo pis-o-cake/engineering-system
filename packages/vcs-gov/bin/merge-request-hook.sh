@@ -45,13 +45,16 @@ requests=$(printf '%s' "$payload" | python3 "$(dirname "$0")/merge-request-comma
 }
 
 # 요청마다 그 저장소가 잠근 revision 이 판정한다. 세션이 열린 저장소의 것이 아니다.
-launcher="$(dirname "$0")/../../../bin/engsys"
+system_root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
+. "$system_root/lib/contract.sh"
 
 while IFS=$separator read -r tool action directory body title; do
   [ -n "$tool" ] && cdup=$(git -C "$directory" rev-parse --show-cdup 2>/dev/null) || continue
   project_dir=$(CDPATH= cd -- "$directory/${cdup:-.}" && pwd -P)
   contract="$project_dir/.engsys/project.yaml"
-  [ -f "$contract" ] && grep -q '^  merge-request:' "$contract" || continue
+  [ -f "$contract" ] || continue
+  unreadable=$(read_contract "$contract" 2>&1 >/dev/null) || deny "$unreadable"
+  contract_has "$(read_contract "$contract")" vcs.merge-request || continue
 
   case "$tool" in
     glab) form='-d "$(cat <path>)"' inline='-d' ;;
@@ -75,7 +78,7 @@ while IFS=$separator read -r tool action directory body title; do
   set -- vcs check-merge-request --project "$project_dir"
   [ -z "$body" ] || set -- "$@" "$body"
   [ -z "$title" ] || set -- "$@" --title "$title"
-  output=$(sh "$launcher" "$@" 2>&1 </dev/null) || case "$output" in
+  output=$(sh "$system_root/bin/engsys" "$@" 2>&1 </dev/null) || case "$output" in
     # 잠긴 revision 이 이 판정보다 오래됐다. 계약 위반이 아니므로 막지 않고 사용자에게만 알린다.
     *'unknown vcs action'*)
       printf '{"systemMessage":"%s"}\n' \

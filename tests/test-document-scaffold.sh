@@ -11,6 +11,7 @@ mkdir -p "$project/docs/adr" "$project/docs/reports"
 git -C "$project" init -q
 "$system_root/bin/engsys" init --project "$project" --verify true >/dev/null 2>&1
 cat >>"$project/.engsys/project.yaml" <<'EOF'
+documentation:
   authoring:
     assign:
       - path: 'docs/adr'

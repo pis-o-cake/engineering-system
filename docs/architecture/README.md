@@ -29,7 +29,12 @@ revision, so every clone gets the same result
 - `lib/release.sh` — reads and writes the lock, unpacks the locked revision into a cache and hands
   the command to it.
 - `lib/adoption.sh` — `setup` and `doctor`, the two commands a person runs while adopting.
-- `lib/generated-documents.awk` — reads `documentation.generated`.
+- `lib/contract.awk` — the only reader of contract files: the project's, its lock and the ones in
+  `packages`. It prints one line per declaration. A line it cannot read is an error. `lib/contract.sh`
+  gives the scripts their answers from that output.
+- `lib/project.rules`, `lib/lock.rules` — every key a contract or a lock may hold and the values it
+  takes. `lib/contract-rules.awk` applies them
+  ([ADR 0028](../adr/0028-one-reader-and-one-list-of-keys.md)).
 - `packages/docs-gov` — the [document types](../../packages/docs-gov/document-types.yaml), the
   checker that applies them, the document scaffold and the
   [editorial criteria](../../packages/docs-gov/editorial.md).
@@ -41,10 +46,7 @@ revision, so every clone gets the same result
 - `templates/project` — the hooks, the Claude Code settings and rule, and the request templates that
   a project copies and then owns. The hooks only call `engsys`, so no rule in them can become
   outdated.
-- `schemas` — the format of the contract and the lock
-  ([ADR 0002](../adr/0002-contract-schema-is-canonical.md)).
 - `install.sh` — puts `engsys` on the developer's PATH and registers this clone's Git hooks.
-- `tools` — python3 checks for developing this repository. Projects do not run them.
 
 ## Flows and execution paths
 
@@ -61,9 +63,10 @@ same for another project while engsys is being changed.
 
 ```text
 engsys check
-  → contract: known keys, blocks that were declared but not read, leftovers of earlier revisions
+  → contract: every line is read, and every key and value follows lib/project.rules
+  → leftovers of earlier revisions in .engsys/
   → files a clone needs: Git neither ignores them nor gives them CRLF line endings
-  → branch and tracker settings
+  → branch settings: the roles the model needs, and names that agree with each other
   → the Claude Code hook, if the contract declares merge requests: it rejects a request it must reject
   → structure of every assigned document
   → lock
@@ -118,14 +121,11 @@ The command prints how many documents are deferred, exempt and unassigned next t
 that a pass does not hide what was not looked at. Whether the text is right is left to its author
 and the reviewer of the change.
 
-`tools/check-documentation.py` checks the historical records and the local link targets of this
-repository only.
-
 ## Constraints and sources
 
-- `engsys check` reads YAML with sed and awk. It understands two-space indentation, single-quoted
-  scalars and `[a, b]` lists. The schemas are the full definition, and this repository's tests apply
-  them.
+- A project needs no YAML library. The reader accepts a part of YAML and rejects the rest, so what it
+  prints means the same as the file. This repository's tests check that a script reads every key in
+  `lib/project.rules`, and that every key a script asks for exists.
 - A check that could not run is a failure: a missing `engsys` at push time, a locked revision that
   cannot be prepared, or a working tree that differs from the commit to send
   ([ADR 0013](../adr/0013-the-push-gate-judges-the-commit-it-sends.md),

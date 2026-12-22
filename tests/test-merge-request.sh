@@ -296,6 +296,7 @@ denied 'a request opened after cd' 'not inline --body'
 # 다른 저장소가 이 판정이 없던 revision 을 잠갔으면 계약 위반이 아니다. 막지 않되 알린다.
 old="$temporary/old"
 mkdir -p "$old/bin" "$old/packages/vcs-gov"
+cp -R "$system_root/lib" "$old/lib"
 cp -R "$system_root/packages/vcs-gov/bin" "$old/packages/vcs-gov/bin"
 printf 'echo "engsys: unknown vcs action: check-merge-request" >&2; exit 2\n' >"$old/bin/engsys"
 run_in "$project" 'gh pr create -F ../bad.md'

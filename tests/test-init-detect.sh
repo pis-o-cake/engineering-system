@@ -55,33 +55,16 @@ grep -Fq 'detection found no native verification command' "$temporary/result"
 # 명시한 값이 감지보다 우선한다.
 new_project explicit-project
 printf 'check:\n\techo ok\n' >"$project/Makefile"
-mkdir -p "$project/backend"
-init --detect --verify 'make test' --source api=api/
+init --detect --verify 'make test'
 verify_line 'make test'
-grep -Fq "    api: 'api/'" "$project/.engsys/project.yaml"
-if grep -Fq 'backend:' "$project/.engsys/project.yaml"; then
-  printf 'Explicit --source must disable source detection\n' >&2
-  exit 1
-fi
 
-# 구조가 있는 프로젝트는 정본 경로와 lifecycle 까지 채운다.
+# 문서 경로에는 유형을 배정한다. 이미 문서가 있는 경로는 배정하지 않고 그 사실을 알린다.
 new_project full-project
 printf 'check:\n\techo ok\n' >"$project/Makefile"
-mkdir -p "$project/backend" "$project/frontend" "$project/docs/design" "$project/docs/adr" \
-  "$project/docs/architecture"
-printf '# Policy\n' >"$project/docs/documentation-policy.md"
-printf '# Architecture\n' >"$project/docs/architecture/README.md"
+mkdir -p "$project/docs/design" "$project/docs/adr"
 printf '# ADR\n' >"$project/docs/adr/0001-x.md"
 init --detect
 contract="$project/.engsys/project.yaml"
-grep -Fq "    backend: 'backend/'" "$contract"
-grep -Fq "    frontend: 'frontend/'" "$contract"
-grep -Fq "  policy: 'docs/documentation-policy.md'" "$contract"
-grep -Fq "  architecture: 'docs/architecture/README.md'" "$contract"
-grep -Fq "      path: 'docs/design'" "$contract"
-grep -Fq "      path: 'docs/adr'" "$contract"
-
-# 이미 문서가 있는 경로는 배정하지 않고 그 사실을 알린다.
 grep -Fq 'not assigned because documents already exist there' "$temporary/result"
 grep -Fq 'docs/adr' "$temporary/result"
 if grep -Fq "        type: 'decision-record'" "$contract"; then
@@ -89,7 +72,6 @@ if grep -Fq "        type: 'decision-record'" "$contract"; then
   exit 1
 fi
 grep -Fq "        type: 'design-proposal'" "$contract"
-python3 "$system_root/tools/validate-contract.py" project "$contract" >/dev/null
 "$system_root/bin/engsys" check --project "$project" >/dev/null
 
 # 배정한 경로에 아직 문서가 없어도 검사는 통과한다.

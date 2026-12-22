@@ -21,8 +21,8 @@ cache_root() {
 }
 
 lock_revision() {
-  revision=$(sed -n '/^system:/,$s/^  revision:[[:space:]]*//p' "$1" | sed -n '1p')
-  yaml_unquote "$revision"
+  lock_contents=$(read_contract "$1") || return 1
+  contract_values "$lock_contents" system.revision
 }
 
 write_lock() {
@@ -103,8 +103,7 @@ exec_locked_revision() {
   locked_project=$(CDPATH= cd -- "$locked_project" && pwd -P)
   [ "$locked_project" != "$system_root" ] || return 0
   [ -f "$locked_project/.engsys/lock.yaml" ] || return 0
-  require_unix_line_endings "$locked_project/.engsys/lock.yaml"
-  locked_revision=$(lock_revision "$locked_project/.engsys/lock.yaml")
+  locked_revision=$(lock_revision "$locked_project/.engsys/lock.yaml") || exit 1
   [ -n "$locked_revision" ] || return 0
 
   locked_root=$(locked_release "$locked_revision") \

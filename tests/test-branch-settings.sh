@@ -13,7 +13,6 @@ new_project() {
   "$system_root/bin/engsys" init --project "$project" --verify true >/dev/null 2>&1
   shift
   printf '%s\n' "$@" >>"$project/.engsys/project.yaml"
-  python3 "$system_root/tools/validate-contract.py" project "$project/.engsys/project.yaml" >/dev/null
 }
 vcs() { "$system_root/bin/engsys" vcs "$@" --project "$project" >"$temporary/out" 2>"$temporary/err"; }
 expect_out() {

@@ -70,7 +70,6 @@ export PATH="$guard/bin:$PATH"
     [ "$test_file" = "$test_root/test-all.sh" ] || printf 'sh tests/%s\n' "${test_file##*/}"
   done
   for test_file in "$test_root"/test-*.py; do printf 'python3 tests/%s\n' "${test_file##*/}"; done
-  printf '%s\n' 'python3 tools/check-documentation.py'
 } >"$guard/checks"
 : >"$guard/finished"
 total=$(wc -l <"$guard/checks" | tr -d ' ')

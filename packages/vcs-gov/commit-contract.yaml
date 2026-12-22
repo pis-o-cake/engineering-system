@@ -138,7 +138,7 @@ merge-request:
 
 # model 은 역할과 분기·승격 방향을 정의한다. branch 이름은 정의하지 않는다.
 branch-models:
-  - name: env-branch
+  env-branch:
     description: 'branch = environment. 배포 환경마다 영구 branch 를 두고 승격은 위로만 한다'
     required-roles: ['development', 'production']
     extra-roles: allowed
@@ -152,7 +152,7 @@ branch-models:
     linear-history: 'feature 는 rebase 한다. 역할 branch 와 남이 이미 pull 한 branch 는 rebase 하지 않는다'
     cleanup: 'merge 뒤 feature 와 hotfix branch 를 지운다'
     naming: '<prefix><ticket>-<slug>. 접두사는 프로젝트의 vcs.branch.prefixes 가 정하고, 강제는 vcs.branch.naming 을 선언했을 때만 한다'
-  - name: single-main
+  single-main:
     description: '영구 branch 하나. 모든 작업은 short-lived branch 로 한다'
     required-roles: ['production']
     extra-roles: rejected

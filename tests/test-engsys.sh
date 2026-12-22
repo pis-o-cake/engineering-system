@@ -16,18 +16,10 @@ printf '%s\n' 'project-owned route' >"$project/.claude/rules/engineering-system.
 printf '{}\n' >"$project/.claude/settings.json"
 "$system_root/bin/engsys" init \
   --project "$project" \
-  --name fixture-service \
   --verify 'printf project-verification' \
-  --source 'runtime=src/' \
-  --source 'schema=migrations/' \
-  --policy docs/documentation-policy.md \
-  --architecture docs/architecture/README.md \
-  --generated docs/architecture/data-model.md 'printf generated-verification' \
-  --lifecycle design docs/design implemented \
-  --lifecycle adr docs/adr accepted >"$temporary/out"
+  --generated docs/architecture/data-model.md 'printf generated-verification' >"$temporary/out"
 
 contract="$project/.engsys/project.yaml"
-grep -Fq "name: 'fixture-service'" "$contract"
 grep -Fq "verify: 'printf project-verification'" "$contract"
 grep -Fq "output: 'docs/architecture/data-model.md'" "$contract"
 # 프로젝트가 이미 가진 파일은 덮지 않는다.
@@ -69,10 +61,10 @@ rejects() {
   grep -Fq "$2" "$temporary/out" || { cat "$temporary/out" >&2; fail "the reason is missing for $1"; }
 }
 printf "system:\n  profile: 'baseline'\n" >>"$contract"
-rejects 'a retired top-level block' 'has a key engsys does not read: system'
+rejects 'a retired top-level block' 'engsys reads no key system'
 cp "$temporary/contract" "$contract"
 printf "  review:\n    scopes:\n      - 'docs'\n" >>"$contract"
-rejects 'a retired documentation block' 'has a key engsys does not read: documentation.review'
+rejects 'a retired documentation block' 'engsys reads no key documentation.review'
 cp "$temporary/contract" "$contract"
 mkdir "$project/.engsys/reviews"
 rejects 'a retired directory' 'engsys no longer reads .engsys/reviews; delete it'
@@ -83,9 +75,9 @@ engsys check >/dev/null
 lock="$project/.engsys/lock.yaml"
 cp "$lock" "$temporary/lock"
 sed 's/^lock-version: 1/lock-version: 2/' "$temporary/lock" >"$lock"
-rejects 'another lock format' 'lock has unsupported lock-version'
+rejects 'another lock format' 'lock-version is 2; it must be 1'
 sed '/^  revision:/d' "$temporary/lock" >"$lock"
-rejects 'a lock without a revision' 'lock has no system revision'
+rejects 'a lock without a revision' 'system.revision is missing'
 cp "$temporary/lock" "$lock"
 
 # check 는 표준이 판정할 수 있는 것을 모두 본다. 프로젝트의 명령은 실행하지 않는다.
@@ -93,10 +85,13 @@ sed "s/printf project-verification/exit 9/" "$temporary/contract" >"$contract"
 engsys check >/dev/null
 printf "vcs:\n  branch:\n    model: 'no-such-model'\n" >>"$contract"
 rejects 'an unknown branch model' '알 수 없는 model 이다'
-{ cat "$temporary/contract"; printf "vcs:\n  tracker:\n    provider: 'none'\n    project: 'x'\n"; } >"$contract"
-rejects 'an unknown tracker' '지원하지 않는 provider 다'
-{ cat "$temporary/contract"
-  printf "  authoring:\n    assign:\n      - path: 'docs/guide.md'\n        type: 'guide'\n"; } >"$contract"
+assign() {
+  { cat "$temporary/contract"
+    printf "  authoring:\n    assign:\n      - path: 'docs/guide.md'\n        type: '%s'\n" "$1"; } >"$contract"
+}
+assign manual
+rejects 'an unknown document type' 'names a type that does not exist: manual'
+assign guide
 mkdir -p "$project/docs"
 printf '# 유형을 적지 않은 문서\n' >"$project/docs/guide.md"
 rejects 'a document without its metadata' 'docs/guide.md: '

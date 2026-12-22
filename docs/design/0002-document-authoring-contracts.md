@@ -396,6 +396,6 @@ reviewed separately, and no blanket ‘exclude all legacy’ rule is defined.
 
 - [Existing editorial standard](../../packages/docs-gov/editorial.md): readers and purpose, preserving evidence, final per-document review.
 - [ADR-0005](../adr/0005-individual-document-editorial-review.md): the decision on individual review and on blocking missing reviews, and the scope of what it guarantees.
-- [Current docs-gov policy](../../packages/docs-gov/policy.yaml): lifecycle, generated-output protection, review receipt checks.
+- [Current docs-gov policy](https://github.com/pis-o-cake/engineering-system/blob/3731783/packages/docs-gov/policy.yaml): lifecycle, generated-output protection, review receipt checks.
 - public-ai-qa material surveyed: `docs/documentation-policy.md`, `docs/README.md`, `docs/dev/01-feature-slices.md`,
   `docs/dev/2026-09-07-index-duration.md`, `spike/hwp2pdf-docker-probe/REPORT.md`, each component README.

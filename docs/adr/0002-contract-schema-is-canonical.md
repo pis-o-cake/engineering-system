@@ -1,8 +1,9 @@
 ---
 type: adr
 id: 0002
-status: accepted
+status: superseded
 date: 2026-09-07
+superseded-by: 0028-one-reader-and-one-list-of-keys.md
 ---
 
 # 0002. JSON Schema is the source of truth for the contract format; the sh check is an approximation
