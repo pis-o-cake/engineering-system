@@ -109,8 +109,9 @@ else
   fi
 fi
 
-# 같은 branch 이름을 두 역할에 쓰면 승격 방향이 성립하지 않는다.
-duplicate=$(cut -f2 "$work/roles" | sort | uniq -d | sed -n '1p')
+# 같은 branch 이름을 두 역할에 쓰면 승격 방향이 성립하지 않는다. macOS 의 uniq 는 locale 에 따라 서로 다른
+# 한글 이름을 같다고 본다.
+duplicate=$(cut -f2 "$work/roles" | LC_ALL=C sort | LC_ALL=C uniq -d | sed -n '1p')
 [ -z "$duplicate" ] || report "두 역할이 같은 branch 를 가리킨다: $duplicate"
 
 # 선언한 protected 는 역할 branch 를 모두 포함해야 한다. 선언이 없으면 검사하지 않는다.

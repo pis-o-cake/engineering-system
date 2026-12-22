@@ -98,6 +98,10 @@ new_project duplicate 'vcs:' '  branch:' "    model: 'env-branch'" '    roles:' 
   "      - role: 'development'" "        branch: 'main'" \
   "      - role: 'production'" "        branch: 'main'"
 expect_fail 'duplicate branch' '같은 branch 를 가리킨다'
+# 글자가 다른 한글 이름은 다른 branch 다. macOS 의 sort 와 uniq 는 locale 에 따라 둘을 같다고 본다.
+new_project korean-names 'vcs:' '  branch:' "    model: 'env-branch'" '    roles:' \
+  "      - role: 'development'" "        branch: '개발'" "      - role: 'production'" "        branch: '운영'"
+(LC_ALL=en_US.UTF-8; export LC_ALL; vcs check-settings) || { cat "$temporary/err" >&2; exit 1; }
 
 roles_block="    roles:
       - role: 'development'
