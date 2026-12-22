@@ -381,6 +381,13 @@ doctor() {
       "add the hook in $system_root/templates/project/.claude to $project_dir/.claude"
   fi
 
+  if ! contract_has "$contract" tests; then
+    test_count=$(list_test_files "$project_dir" "$contract" | wc -l | tr -d ' ')
+    [ "$test_count" -eq 0 ] \
+      || doctor_report warn "nothing shows that the $test_count test files run" \
+        "add a tests block to the contract: $system_root/README.md"
+  fi
+
   # 표준 저장소는 자기를 고정하지 않으므로 lock 이 없다.
   [ "$project_dir" != "$system_root" ] || doctor_finish
   lock="$project_dir/.engsys/lock.yaml"

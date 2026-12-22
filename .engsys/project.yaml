@@ -1,5 +1,10 @@
 commands:
-  verify: 'sh tests/test-all.sh'
+  verify: 'sh tests/run.sh'
+
+tests:
+  all:
+    paths: ['tests/test-*']
+    report: 'reports/tests.xml'
 
 vcs:
   commit:

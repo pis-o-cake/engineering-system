@@ -11,6 +11,19 @@ commands.verify-macos
 commands.verify-linux
 commands.verify-windows
 
+# 시험 파일마다 무엇이 돌리는지 답한다. group 하나는 report, ci-job, not-automatic 가운데 하나를 갖는다.
+tests.*.paths[]                             required path
+# 돌린 뒤에 시험이 남기는 JUnit XML 이다.
+tests.*.report                              path
+# 이 group 만 돌리는 명령이다. 없으면 commands.verify 가 돌린다.
+tests.*.command
+tests.*.command-macos
+tests.*.command-linux
+tests.*.command-windows
+tests.*.ci-job
+# 자동으로 돌지 않는 이유를 적는다.
+tests.*.not-automatic
+
 vcs.commit.subject-language                 =ko|en
 vcs.commit.subject-ending                   =noun|imperative
 # 적으면 이 밖의 scope 를 거절한다.

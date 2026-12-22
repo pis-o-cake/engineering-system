@@ -72,7 +72,8 @@ hook an input they must reject, and names the command that fixes each problem it
 | Command | What it does |
 |---|---|
 | `engsys check` | Judges everything the contract declares, without running the project's own commands |
-| `engsys verify` | Runs `check`, then the commands the project declares |
+| `engsys verify` | Runs `check`, then the commands the project declares, and judges the test reports they wrote |
+| `engsys verify --group unit` | Runs and judges one group of tests |
 | `engsys verify --push` | Checks the names of the branches a push writes and verifies the last commit of each; the `pre-push` hook calls it |
 | `engsys doctor` | Reports whether the hooks and the locked revision work, and changes nothing |
 | `engsys upgrade` | Judges the project with your `engsys`; `--apply` then locks that revision |
@@ -137,6 +138,47 @@ would look like one that passed.
 
 When a command differs by OS, such as a Python virtual environment, add `verify-macos`,
 `verify-linux` or `verify-windows` next to `verify`.
+
+### Tests
+
+A command can pass without opening a test file that it should run. `tests` therefore says for every
+test file what runs it.
+
+```yaml
+tests:
+  unit:
+    paths: ['src/', 'tests/unit/']
+    # JUnit XML that commands.verify writes
+    report: 'reports/unit.xml'
+  web:
+    paths: ['web/']
+    command: 'cd web && npm test'
+    report: 'web/reports/unit.xml'
+  integration:
+    paths: ['tests/integration/']
+    ci-job: 'integration'
+  e2e:
+    paths: ['tests/e2e/']
+    not-automatic: 'needs a real phone; run before a release'
+```
+
+| Each group has one of | Meaning |
+|---|---|
+| `report` | `verify` deletes this file, runs the commands and reads what they wrote. Every file of the group needs a test that ran. Git must ignore the report |
+| `ci-job` | A CI job runs the files. `engsys` checks only that `.github/workflows` or `.gitlab-ci.yml` defines the job |
+| `not-automatic` | Nothing runs them, and why |
+
+`engsys check` finds Python, JavaScript and TypeScript tests by name (`test_*.py`, `*_test.py`,
+`*.test.*`, `*.spec.*`) and fails when one is in no group. A path with a `*`, such as
+`'tests/check-*.sh'`, names the test files of another language. The longest path wins, so a group can
+take a file out of a wider one.
+
+Many test runners can write the report themselves:
+
+```sh
+pytest --junitxml=reports/unit.xml
+vitest run --reporter=default --reporter=junit --outputFile.junit=reports/unit.xml
+```
 
 ### Commits, branches and merge requests
 
@@ -230,8 +272,8 @@ therefore adds lines to `.gitattributes` that keep the hooks and the contract in
 The tests need `python3`. Projects do not.
 
 ```sh
-sh tests/test-all.sh       # every test, several at a time
-bin/engsys verify          # the contract of this repository, then the tests
+sh tests/run.sh      # every test, several at a time
+bin/engsys verify    # the contract of this repository, then the tests
 ```
 
 The `pre-push` hook runs the second command. There is no CI yet, so a pass is a result from the
