@@ -7,8 +7,12 @@
 
 set -eu
 
-# JSON 문자열로 넣으려면 제어문자와 따옴표를 이스케이프해야 한다.
-json_text() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | awk '{ printf "%s\\n", $0 }'; }
+# JSON 문자열에는 제어문자를 그대로 넣을 수 없다. 하나라도 남으면 Claude Code 가 거절을 읽지 못하고 명령을
+# 실행한다. 이유에는 본문의 글이 섞이므로 무엇이든 들어올 수 있다.
+json_text() {
+  printf '%s' "$1" | tr '\t' ' ' | tr -d '\000-\011\013-\037' \
+    | sed 's/\\/\\\\/g; s/"/\\"/g' | awk '{ printf "%s\\n", $0 }'
+}
 
 deny() {
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' \
@@ -48,24 +52,29 @@ while IFS=$separator read -r tool action directory body title; do
   [ -n "$tool" ] && cdup=$(git -C "$directory" rev-parse --show-cdup 2>/dev/null) || continue
   project_dir=$(CDPATH= cd -- "$directory/${cdup:-.}" && pwd -P)
   contract="$project_dir/.engsys/project.yaml"
-  [ -f "$contract" ] && grep -q '^vcs:' "$contract" || continue
+  [ -f "$contract" ] && grep -q '^  merge-request:' "$contract" || continue
 
   case "$tool" in
     glab) form='-d "$(cat <path>)"' inline='-d' ;;
     *) form='--body-file <path>' inline='--body' ;;
   esac
-  case "$body" in
-    '')
-      [ "$action" = create ] || continue
+  # 고치는 명령은 본문을 그대로 둘 수 있다. 그때는 바꾸는 title 만 본다.
+  [ "$action:$body:$title" != edit:: ] || continue
+  case "$action:$body" in
+    create:)
       deny "engsys: opening a merge request with $tool needs $form. The body follows packages/vcs-gov/commit-contract.yaml, and the gate must read it before the request is opened." ;;
-    inline)
+    *:inline)
       deny "engsys: pass the merge request body as $form, not inline $inline. The gate can only judge a body it can read." ;;
-    pending)
-      deny 'engsys: this command also writes the body file, and the gate reads that file before the command runs. Write the file in an earlier command.' ;;
+    *:pending)
+      deny 'engsys: an earlier part of this command may change the body file, and the gate reads that file before the command runs. Open the request in a command of its own.' ;;
   esac
-  [ -f "$body" ] || deny "engsys: the body file does not exist: $body"
+  case "$title" in *'$('*)
+    deny 'engsys: the shell computes this title when the command runs, so the gate cannot read it. Write the title out.' ;;
+  esac
+  [ -z "$body" ] || [ -f "$body" ] || deny "engsys: the body file does not exist: $body"
 
-  set -- vcs check-merge-request "$body" --project "$project_dir"
+  set -- vcs check-merge-request --project "$project_dir"
+  [ -z "$body" ] || set -- "$@" "$body"
   [ -z "$title" ] || set -- "$@" --title "$title"
   output=$(sh "$launcher" "$@" 2>&1 </dev/null) || case "$output" in
     # 잠긴 revision 이 이 판정보다 오래됐다. 계약 위반이 아니므로 막지 않고 사용자에게만 알린다.

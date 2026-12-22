@@ -9,10 +9,10 @@ fail_usage() { printf 'engsys vcs: %s\n' "$*" >&2; exit 2; }
 usage() {
   cat <<'EOF'
 Usage:
-  engsys vcs check-merge-request <file> [--title <text>] [--project <directory>]
+  engsys vcs check-merge-request [<file>] [--title <text>] [--project <directory>]
 
 <file> holds the merge request body as it will be sent. Pass --title to check the title form
-too. A project that declares no vcs.merge-request is not checked.
+too, or alone to check only the title. A project that declares no vcs.merge-request is not checked.
 EOF
 }
 
@@ -28,8 +28,8 @@ while [ "$#" -gt 0 ]; do
     *) [ -z "$body" ] || fail_usage 'check-merge-request takes one file'; body=$1; shift ;;
   esac
 done
-[ -n "$body" ] || fail_usage 'check-merge-request needs a body file'
-[ -f "$body" ] || fail_usage "body file does not exist: $body"
+[ -n "$body$title" ] || fail_usage 'check-merge-request needs a body file or --title'
+[ -z "$body" ] || [ -f "$body" ] || fail_usage "body file does not exist: $body"
 
 system_root=${ENGSYS_SYSTEM_ROOT:?ENGSYS_SYSTEM_ROOT is not set}
 contract="$system_root/packages/vcs-gov/commit-contract.yaml"
@@ -38,7 +38,6 @@ contract="$system_root/packages/vcs-gov/commit-contract.yaml"
 project=$(CDPATH= cd -- "$project" && pwd -P)
 declaration="$project/.engsys/project.yaml"
 [ -f "$declaration" ] || exit 0
-grep -q '^vcs:' "$declaration" || exit 0
 # merge-request 를 선언하지 않은 프로젝트는 판정 대상이 아니다. 선언이 없으면 도구는 답하지 않는다.
 awk '/^vcs:$/ { in_vcs = 1; next } /^[A-Za-z]/ { in_vcs = 0 }
   in_vcs && /^  merge-request:$/ { found = 1 } END { exit found ? 0 : 1 }' "$declaration" || exit 0
@@ -49,6 +48,25 @@ trap 'exit 129' 1
 trap 'exit 130' 2
 trap 'exit 143' 15
 tab=$(printf '\t')
+
+# title 은 commit 헤더와 같은 형식이다. 판정은 commit 검사기가 그대로 한다.
+title_is_valid() {
+  [ -n "$title" ] || return 0
+  printf '%s\n' "$title" >"$work/title-message"
+  sh "$system_root/packages/vcs-gov/bin/check-commit-message.sh" "$work/title-message" \
+    --project "$project" >/dev/null 2>"$work/title-error" && return 0
+  printf 'merge-request: title 이 commit 헤더 형식이 아니다\n' >&2
+  sed 's/^/  /' "$work/title-error" >&2
+  return 1
+}
+if [ -z "$body" ]; then
+  title_is_valid || exit 1
+  exit 0
+fi
+
+# 웹 화면이나 Windows 에서 쓴 본문은 줄 끝에 CR 이 있다. 글이 같으면 판정도 같아야 한다.
+tr -d '\r' <"$body" >"$work/body"
+body="$work/body"
 
 unquote_awk='
   function unq(text) {
@@ -178,16 +196,9 @@ if [ -n "$unresolved_section" ] && grep -Fxq -- "$unresolved_section" "$work/pre
   fi
 fi
 
-# title 은 commit 헤더와 같은 형식이다. 판정은 commit 검사기가 그대로 한다.
-if [ -n "$title" ]; then
-  printf '%s\n' "$title" >"$work/title-message"
-  ENGSYS_SYSTEM_ROOT="$system_root" \
-    sh "$system_root/packages/vcs-gov/bin/check-commit-message.sh" "$work/title-message" \
-      --project "$project" >/dev/null 2>"$work/title-error" \
-    || { report 'title 이 commit 헤더 형식이 아니다'; sed 's/^/  /' "$work/title-error" >&2; }
-fi
-
-[ "$findings" -eq 0 ] && exit 0
+title_code=0
+title_is_valid || title_code=1
+[ "$findings" -ne 0 ] || exit "$title_code"
 
 printf '\n  선언한 절 제목과 순서:\n' >&2
 paste -d"$tab" "$work/headings" "$work/questions" 2>/dev/null \

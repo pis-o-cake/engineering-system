@@ -61,9 +61,11 @@ good() {
 EOF
 }
 
-# 선언한 절이 순서대로 있고 내용이 있으면 통과한다.
+# 선언한 절이 순서대로 있고 내용이 있으면 통과한다. 줄 끝이 CRLF 여도 같은 글이다.
 good
 check || { printf 'A conforming body was rejected\n' >&2; cat "$temporary/err" >&2; exit 1; }
+awk '{ printf "%s\r\n", $0 }' "$body" >"$temporary/next" && cp "$temporary/next" "$body"
+check || { printf 'A conforming CRLF body was rejected\n' >&2; cat "$temporary/err" >&2; exit 1; }
 
 # 절이 빠지면 막는다.
 good
@@ -115,6 +117,11 @@ grep -Fq 'title 이 commit 헤더 형식이 아니다' "$temporary/err"
 good
 check --title 'fix(auth): 로그인 게이트 추가' \
   || { printf 'A conforming title was rejected\n' >&2; cat "$temporary/err" >&2; exit 1; }
+# 제목만 고칠 때는 제목만 본다.
+title_only() { "$system_root/bin/engsys" vcs check-merge-request --title "$1" --project "$project" \
+  >"$temporary/out" 2>"$temporary/err"; }
+title_only 'fix(auth): 로그인 게이트 추가' || fail 'A conforming title without a body was rejected'
+if title_only 'PR 제목 아무렇게나'; then fail 'A title without a body was not judged'; fi
 
 # merge-request 를 선언하지 않은 프로젝트는 판정 대상이 아니다.
 plain="$temporary/plain"
@@ -144,6 +151,9 @@ payload() {
 }
 denied() {
   hook
+  # 읽을 수 없는 답은 거절이 아니다. Claude Code 는 그것을 버리고 명령을 실행한다.
+  python3 -c 'import json, sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$temporary/out" \
+    || fail "The gate denied with invalid JSON: $1"
   grep -Fq '"permissionDecision":"deny"' "$temporary/out" || {
     printf 'The gate let this through: %s\n' "$1" >&2; cat "$temporary/out" >&2; exit 1
   }
@@ -237,10 +247,12 @@ hook || code=$?
   || fail 'a broken engsys must stop the request and say why'
 stub=
 
-# 계약을 선언하지 않은 프로젝트에서는 gate 가 돌지 않는다.
+# merge request 를 선언하지 않은 프로젝트에서는 gate 가 돌지 않는다. commit 만 선언했어도 같다.
 printf '{"tool_name":"Bash","cwd":"%s","tool_input":{"command":"gh pr create --title x"}}\n' \
   "$plain" >"$temporary/payload"
 allowed 'a project without a vcs declaration'
+printf "vcs:\n  commit:\n    subject-language: 'ko'\n" >>"$plain/.engsys/project.yaml"
+allowed 'a project that declares only its commits'
 
 # 여기부터는 명령을 shell 에 적는 그대로 쓴다. 명령을 읽는 여러 경우는 test-merge-request-commands.py
 # 가 보고, 여기서는 읽은 결과가 어떤 판정으로 이어지는지 본다. 본문 파일은 상대 경로다.
@@ -258,15 +270,23 @@ undeclared='선언하지 않은 절 제목'
 # glab 에는 파일을 받는 옵션이 없다. "$(cat 파일)" 로 받고, 막을 때도 그렇게 안내한다.
 passes 'glab mr create -y -t "fix(auth): 로그인 게이트 추가" -d "$(cat ../body.md)"'
 passes 'glab mr update 3 --ready'
+passes 'gh pr edit 3 --title "fix(auth): 로그인 게이트 추가"'
+blocks 'title 이 commit 헤더 형식이 아니다' 'gh pr edit 3 --title "아무 제목"'
+blocks 'the shell computes this title' 'gh pr create -t "$(git log -1 --format=%s)" -F ../body.md'
 blocks "$undeclared" 'glab mr create -d "$(cat ../bad.md)"'
 blocks 'as -d \"$(cat <path>)\", not inline -d' 'glab mr create -d "대충 씀"'
 blocks 'needs -d \"$(cat <path>)\"' 'glab mr create --fill -y'
+
+# 거절하는 이유에는 본문의 글이 섞인다. 제어문자가 있어도 답은 읽을 수 있어야 한다.
+{ cat "$body"; printf '\n## 탭\t과 \033[1m색\r\n\n어쩌고\n'; } >"$temporary/control.md"
+blocks "$undeclared" 'gh pr create -F ../control.md'
 
 # 한 명령이 여러 번 열면 모두 판정한다.
 blocks "$undeclared" 'gh pr create -F ../body.md && gh pr edit 3 -F ../bad.md'
 
 # 같은 명령이 쓰는 본문은 아직 옛 내용이라, 그것을 보고 통과시키지 않는다.
-blocks 'Write the file in an earlier command' 'echo "## 배경" >../body.md; gh pr create -F ../body.md'
+blocks 'Open the request in a command of its own' 'echo "## 배경" >../body.md; gh pr create -F ../body.md'
+blocks 'Open the request in a command of its own' 'cp ../bad.md ../body.md && gh pr create -F ../body.md'
 
 # 계약은 세션이 열린 곳이 아니라 명령이 실행되는 저장소의 것이다.
 passes "cd '$plain' && gh pr create -b x"

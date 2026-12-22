@@ -34,8 +34,12 @@ reject() {
   }
 }
 
-# vcs 선언이 없는 프로젝트는 검사 대상이 아니다.
+# vcs.commit 선언이 없는 프로젝트는 검사 대상이 아니다. 다른 선언이 있어도 같다.
 accept 'garbage that satisfies nothing'
+cp "$project/.engsys/project.yaml" "$temporary/contract"
+printf "vcs:\n  branch:\n    model: 'single-main'\n" >>"$project/.engsys/project.yaml"
+accept 'garbage that satisfies nothing'
+cp "$temporary/contract" "$project/.engsys/project.yaml"
 
 cat >>"$project/.engsys/project.yaml" <<'EOF'
 

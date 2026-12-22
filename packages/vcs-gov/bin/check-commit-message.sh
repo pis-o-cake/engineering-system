@@ -12,7 +12,7 @@ Usage:
   engsys vcs check-message <file> [--project <directory>]
 
 <file> is a commit message file, as a commit-msg hook receives it. A project that declares no
-vcs block is not checked.
+vcs.commit is not checked.
 EOF
 }
 
@@ -36,7 +36,7 @@ contract="$system_root/packages/vcs-gov/commit-contract.yaml"
 project=$(CDPATH= cd -- "$project" && pwd -P)
 declaration="$project/.engsys/project.yaml"
 [ -f "$declaration" ] || exit 0
-grep -q '^vcs:' "$declaration" || exit 0
+grep -q '^  commit:' "$declaration" || exit 0
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' 0
