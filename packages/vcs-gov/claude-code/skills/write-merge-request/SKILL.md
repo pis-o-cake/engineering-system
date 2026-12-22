@@ -54,9 +54,10 @@ Reread the final body against the final diff before opening or updating. The rev
 what changes, which exceptions exist, and what verified it. Structure and prose are separate
 checks; a body that carries every heading can still fail the writing rules.
 
-Write the body to a file and open the request with `--body-file`. A gate declared in the
-project's `.claude/settings.json` reads that file before `gh pr create` runs and refuses an
-inline `--body` it cannot read. Run the same judgement yourself first:
+Write the body to a file in a command of its own. Then open the request with
+`gh pr create --body-file <file>`, or on GitLab with `glab mr create -d "$(cat <file>)"`. The gate
+in the plugin reads that file before the command runs, so it refuses an inline body and a file the
+same command writes. Run the same judgement yourself first:
 
 ```sh
 "$ENGSYS_PLUGIN_ROOT/bin/engsys" vcs check-merge-request <body-file> --title <title> --project <project>

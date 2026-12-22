@@ -7,6 +7,7 @@ set -eu
 system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 temporary=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$temporary"' 0
+fail() { printf '%s\n' "$1" >&2; exit 1; }
 project="$temporary/project"
 mkdir -p "$project"
 git -C "$project" init -q
@@ -225,5 +226,60 @@ grep -Fq 'could not find engsys' "$temporary/out" \
 printf '{"tool_name":"Bash","cwd":"%s","tool_input":{"command":"gh pr create --title x"}}\n' \
   "$plain" >"$temporary/payload"
 allowed 'a project without a vcs declaration'
+
+# 여기부터는 명령을 shell 에 적는 그대로 쓴다. 명령을 읽는 여러 경우는 test-merge-request-commands.py
+# 가 보고, 여기서는 읽은 결과가 어떤 판정으로 이어지는지 본다. 본문 파일은 상대 경로다.
+hook() { PATH="${stub:-}$PATH" ENGSYS_SYSTEM_ROOT="${judge:-$system_root}" sh "$gate" \
+  <"$temporary/payload" >"$temporary/out" 2>"$temporary/err"; }
+run_in() {
+  python3 -c 'import json, sys
+print(json.dumps({"tool_name": "Bash", "cwd": sys.argv[1], "tool_input": {"command": sys.argv[2]}}))' \
+    "$1" "$2" >"$temporary/payload"
+}
+passes() { run_in "$project" "$1"; allowed "$1"; }
+blocks() { run_in "$project" "$2"; denied "$2" "$1"; }
+good
+{ cat "$body"; printf '\n## 배경\n\n어쩌고\n'; } >"$temporary/bad.md"
+undeclared='선언하지 않은 절 제목'
+
+# glab 에는 파일을 받는 옵션이 없다. "$(cat 파일)" 로 받고, 막을 때도 그렇게 안내한다.
+passes 'glab mr create -y -t "fix(auth): 로그인 게이트 추가" -d "$(cat ../body.md)"'
+passes 'glab mr update 3 --ready'
+blocks "$undeclared" 'glab mr create -d "$(cat ../bad.md)"'
+blocks 'as -d \"$(cat <path>)\", not inline -d' 'glab mr create -d "대충 씀"'
+blocks 'needs -d \"$(cat <path>)\"' 'glab mr create --fill -y'
+
+# 한 명령이 여러 번 열면 모두 판정한다.
+blocks "$undeclared" 'gh pr create -F ../body.md && gh pr edit 3 -F ../bad.md'
+
+# 같은 명령이 쓰는 본문은 아직 옛 내용이라, 그것을 보고 통과시키지 않는다.
+blocks 'Write the file in an earlier command' 'echo "## 배경" >../body.md; gh pr create -F ../body.md'
+
+# 계약은 세션이 열린 곳이 아니라 명령이 실행되는 저장소의 것이다.
+passes "cd '$plain' && gh pr create -b x"
+run_in "$plain" "cd '$project' && gh pr create -b x"
+denied 'a request opened after cd' 'not inline --body'
+
+# 잠긴 revision 이 이 판정을 모르면 계약 위반이 아니다. 막지 않되 판정하지 않았다고 알린다.
+judge="$temporary/old"
+mkdir -p "$judge/bin"
+printf 'echo "engsys: unknown vcs action: check-merge-request" >&2; exit 2\n' >"$judge/bin/engsys"
+run_in "$project" 'gh pr create -F ../bad.md'
+code=0
+hook || code=$?
+[ "$code" = 1 ] && [ ! -s "$temporary/out" ] && grep -Fq 'the body was not checked' "$temporary/err" \
+  || fail 'an old locked revision must be reported without blocking'
+judge=
+
+# python3 를 쓸 수 없어도 본문을 모른 채 통과시키지 않는다.
+mkdir -p "$temporary/nopython"
+printf '#!/bin/sh\nexit 1\n' >"$temporary/nopython/python3"
+chmod +x "$temporary/nopython/python3"
+stub="$temporary/nopython:"
+passes 'gh pr view 3'
+passes 'cd . && glab mr create -d "$(cat ../body.md)"'
+blocks "$undeclared" 'cd . && gh pr create --body-file ../bad.md'
+blocks 'not inline -d' 'glab mr update 3 -d "대충 씀"'
+blocks 'needs --body-file' 'gh pr create --fill'
 
 printf 'ok merge request bodies are judged by a gate, not by a session instruction\n'

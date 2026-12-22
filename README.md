@@ -97,9 +97,9 @@ guardrails **attach automatically** when a teammate opens the project in Claude 
 the desktop app, or an IDE extension alike. They do not need to know about `engsys claude`
 ([ADR 0023](docs/adr/0023-the-standard-ships-as-a-plugin-marketplace.md)).
 
-**The plugin does not carry the code that judges, though.** What attaches is the skills and the
-hook wiring, and those hooks call `engsys` on PATH. Without `engsys`, the plugin is attached but
-judges nothing. `engsys doctor` reports this state as a failure.
+**The plugin does not cover the Git hooks, though.** Its own hooks use the `engsys` it carries, but
+`commit-msg` and `pre-push` run outside Claude Code and call `engsys` on PATH. `engsys doctor`
+reports a missing `engsys` as a failure.
 
 So each teammate still does the remaining two steps once.
 
@@ -108,13 +108,13 @@ git clone https://github.com/pis-o-cake/engineering-system && cd engineering-sys
 cd /my/project && engsys setup
 ```
 
-- **`install.sh`** — the plugin does not carry the judging code (`engsys`). It must exist on each
-  machine.
+- **`install.sh`** — puts `engsys` on PATH, where the Git hooks look for it.
 - **`engsys setup`** — sets `core.hooksPath`. That setting lives in `.git/config` and is **not
   committed**, so a clone alone does not carry it. Without it, Git does not call the hook files
   even though they exist.
 
-If both are skipped, `pre-push` reports the cause and blocks the push.
+If only `install.sh` is skipped, `pre-push` reports the cause and blocks the push. If
+`engsys setup` is skipped, Git calls no hook and the push goes out unchecked.
 
 ### When setup fails
 
@@ -382,12 +382,17 @@ written to a file and judged.
 ```sh
 engsys vcs check-merge-request pr-body.md --title 'fix(auth): 로그인 게이트 추가' --project .
 gh pr create --title 'fix(auth): 로그인 게이트 추가' --body-file pr-body.md
+glab mr create -t 'fix(auth): 로그인 게이트 추가' -d "$(cat pr-body.md)"
 ```
 
-The hook the plugin registers calls the same check before `gh pr create`. An unreadable inline
-`--body` is blocked. **What enforces this is the declaration stored in the repository, not a skill
-the session happened to read** — the `.claude/settings.json` that `init` leaves attaches the plugin,
-and that plugin carries the gate
+The hook the plugin registers calls the same check before `gh` or `glab` opens or edits a request.
+It reads the file before the command runs, so an inline body is blocked, and so is a file that the
+same command writes. The contract applied is that of the repository the command runs in
+([ADR 0026](docs/adr/0026-the-gate-covers-gitlab-and-follows-the-command.md)).
+
+**What enforces this is the declaration stored in the repository, not a skill the session happened
+to read** — the `.claude/settings.json` that `init` leaves attaches the plugin, and that plugin
+carries the gate
 ([ADR 0022](docs/adr/0022-a-declared-contract-needs-a-gate-not-an-instruction.md) ·
 [ADR 0025](docs/adr/0025-the-gate-travels-with-the-plugin-not-the-path.md)).
 The hook looks for `engsys` in the order `ENGSYS_SYSTEM_ROOT` → `CLAUDE_PLUGIN_ROOT` → PATH. It

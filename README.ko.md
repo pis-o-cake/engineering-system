@@ -92,10 +92,10 @@ git commit -m "build(engsys): Engineering System 계약 추가"
 - `.claude/settings.json`에 표준이 marketplace로 선언됨 → Claude Code로 열면 skill·문서 guardrail **자동 부착**
 - CLI·데스크톱 앱·IDE 확장 공통. `engsys claude` 몰라도 무방
   ([ADR 0023](docs/adr/0023-the-standard-ships-as-a-plugin-marketplace.md))
-- **단, plugin은 판정 코드 미포함**
-  - 부착 대상: skill·hook 배선
-  - hook 동작: PATH의 `engsys` 호출
-  - `engsys` 없음 → 부착돼도 판정 없음. `engsys doctor`가 실패로 보고
+- **단, plugin 범위에 Git hook 미포함**
+  - plugin의 hook: plugin에 든 `engsys` 사용
+  - `commit-msg`·`pre-push`: Claude Code 밖에서 실행, PATH의 `engsys` 호출
+  - `engsys` 없음 → `engsys doctor`가 실패로 보고
 - 결과: 아래 두 가지는 팀원 각자 한 번씩 필요
 
 ```sh
@@ -103,9 +103,10 @@ git clone https://github.com/pis-o-cake/engineering-system && cd engineering-sys
 cd /내/프로젝트 && engsys setup
 ```
 
-- **`install.sh`** — 판정 코드(`engsys`)는 plugin이 나르지 않음. 머신마다 설치 필요
+- **`install.sh`** — Git hook이 찾는 PATH에 `engsys` 등록
 - **`engsys setup`** — `core.hooksPath` 설정. `.git/config`에 있어 **commit 안 됨** → clone만으로 전달 불가. 미설정 시 hook 파일이 있어도 Git이 호출 안 함
-- 둘 다 건너뛰고 push → `pre-push`가 원인 안내 후 차단
+- `install.sh`만 건너뜀 → `pre-push`가 원인 안내 후 차단
+- `engsys setup`을 건너뜀 → Git이 hook을 호출하지 않아 검사 없이 push
 
 ### 실패 시
 
@@ -336,9 +337,13 @@ engsys vcs check-message .git/COMMIT_EDITMSG --project .
 ```sh
 engsys vcs check-merge-request pr-body.md --title 'fix(auth): 로그인 게이트 추가' --project .
 gh pr create --title 'fix(auth): 로그인 게이트 추가' --body-file pr-body.md
+glab mr create -t 'fix(auth): 로그인 게이트 추가' -d "$(cat pr-body.md)"
 ```
 
-- `gh pr create` 앞 판정 호출: plugin이 등록한 hook. 읽을 수 없는 inline `--body` 차단
+- `gh`·`glab`의 요청 생성·수정 앞 판정 호출: plugin이 등록한 hook
+- 차단: inline 본문, 같은 명령이 쓰는 본문 파일. 이유: 명령 실행 전에 파일을 읽어 판정
+- 적용 계약: 명령이 실행되는 저장소의 계약
+  ([ADR 0026](docs/adr/0026-the-gate-covers-gitlab-and-follows-the-command.md))
 - **강제 근거: 세션이 읽은 skill이 아니라 저장소에 든 선언** — `init`이 남긴 `.claude/settings.json`이 plugin 부착, plugin이 gate 운반
   ([ADR 0022](docs/adr/0022-a-declared-contract-needs-a-gate-not-an-instruction.md) ·
   [ADR 0025](docs/adr/0025-the-gate-travels-with-the-plugin-not-the-path.md))
