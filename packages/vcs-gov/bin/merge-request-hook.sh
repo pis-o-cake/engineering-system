@@ -44,9 +44,8 @@ requests=$(printf '%s' "$payload" | python3 "$(dirname "$0")/merge-request-comma
   requests="${verb%% *}$separator$action$separator$directory$separator$body$separator"
 }
 
-# 요청마다 그 저장소가 잠근 revision 이 판정한다. 물려받은 고정은 세션이 열린 저장소의 것이다.
-unset ENGSYS_PINNED
-launcher="${ENGSYS_SYSTEM_ROOT:?ENGSYS_SYSTEM_ROOT is not set}/bin/engsys"
+# 요청마다 그 저장소가 잠근 revision 이 판정한다. 세션이 열린 저장소의 것이 아니다.
+launcher="$(dirname "$0")/../../../bin/engsys"
 
 while IFS=$separator read -r tool action directory body title; do
   [ -n "$tool" ] && cdup=$(git -C "$directory" rev-parse --show-cdup 2>/dev/null) || continue

@@ -95,7 +95,7 @@ project_from_arguments() {
 # 결과가 개발자마다 달라진다.
 exec_locked_revision() {
   # 재귀 방지, 개발용 탈출구, 그리고 이 레포 자신은 자기 working tree 로 돈다.
-  [ -z "${ENGSYS_PINNED:-}" ] || return 0
+  [ -z "$pinned" ] || return 0
   [ -z "${ENGSYS_USE_CHECKOUT:-}" ] || return 0
 
   locked_project=$(project_from_arguments "$@")

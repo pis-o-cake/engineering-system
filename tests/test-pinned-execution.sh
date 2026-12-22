@@ -43,10 +43,9 @@ run vcs --help --project "$project"
 grep -Fq 'check-message <file>' "$temporary/out" || fail 'the current revision did not answer'
 [ ! -d "$temporary/cache" ] || fail 'a matching clean checkout needs no cached copy'
 
-# lock 이 앞선 revision 을 가리키면 그 revision 이 답한다. 부른 checkout 의 환경 변수는 따라가지 않는다.
+# lock 이 앞선 revision 을 가리키면 그 revision 이 답한다.
 pin "$earlier"
-# 함수 앞의 대입은 함수가 끝난 뒤에도 남으므로 subshell 안에서 준다.
-(export ENGSYS_SYSTEM_ROOT="$system_root"; run vcs --help --project "$project")
+run vcs --help --project "$project"
 grep -Fq 'check-message <earlier>' "$temporary/out" || fail 'the locked revision did not answer'
 run verify --project "$project"
 grep -Fxq "engsys revision: $earlier" "$temporary/out" || fail 'verify ran another revision'

@@ -299,7 +299,7 @@ mkdir -p "$old/bin" "$old/packages/vcs-gov"
 cp -R "$system_root/packages/vcs-gov/bin" "$old/packages/vcs-gov/bin"
 printf 'echo "engsys: unknown vcs action: check-merge-request" >&2; exit 2\n' >"$old/bin/engsys"
 run_in "$project" 'gh pr create -F ../bad.md'
-ENGSYS_SYSTEM_ROOT="$old" sh "$old/packages/vcs-gov/bin/merge-request-hook.sh" \
+sh "$old/packages/vcs-gov/bin/merge-request-hook.sh" \
   <"$temporary/payload" >"$temporary/out" 2>"$temporary/err"
 python3 -c 'import json, sys
 reply = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -312,8 +312,7 @@ cp -R "$project/.engsys" "$other/.engsys"
 git -C "$other" init -q
 sed "s/^  revision: .*/  revision: 'not a revision'/" "$project/.engsys/lock.yaml" >"$other/.engsys/lock.yaml"
 run_in "$other" 'gh pr create -F ../body.md'
-(unset ENGSYS_USE_CHECKOUT; ENGSYS_PINNED=1 ENGSYS_SYSTEM_ROOT="$system_root" \
-  sh "$system_root/packages/vcs-gov/bin/merge-request-hook.sh") \
+(unset ENGSYS_USE_CHECKOUT; ENGSYS_PINNED=1 "$system_root/bin/engsys" vcs merge-request-hook) \
   <"$temporary/payload" >"$temporary/out" 2>"$temporary/err"
 grep -Fq 'unsupported lock revision: not a revision' "$temporary/out" \
   || fail 'another repository was not judged at the revision it locked'

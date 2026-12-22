@@ -7,6 +7,8 @@ export ENGSYS_USE_CHECKOUT=1
 system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 temporary=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$temporary"' 0
+# fixture 에 등록한 hook 은 PATH 의 engsys 를 부른다.
+export PATH="$system_root/bin:$PATH"
 project="$temporary/project"
 mkdir -p "$project"
 git -C "$project" init -q
@@ -52,7 +54,7 @@ grep -Fq 'changed  value.txt' "$temporary/err"
 # 기본 pre-push 도 같은 이유로 막는다. 이것이 고치기 전 거짓 통과가 나던 경로다.
 printf 'refs/heads/main %s refs/heads/main 0000000000000000000000000000000000000000\n' "$head" \
   >"$temporary/refs"
-pre_push() { (cd "$project" && PATH="$system_root/bin:$PATH" /bin/sh "${1:-.githooks/pre-push}" <"$temporary/refs") \
+pre_push() { (cd "$project" && /bin/sh "${1:-.githooks/pre-push}" <"$temporary/refs") \
   >"$temporary/out" 2>"$temporary/err"; }
 if pre_push; then
   printf 'the default pre-push must refuse to judge a tree that is not the pushed commit\n' >&2

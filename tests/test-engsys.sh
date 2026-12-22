@@ -46,6 +46,17 @@ engsys verify >"$temporary/out"
 grep -Fq 'project-verification' "$temporary/out"
 grep -Fq 'generated-verification' "$temporary/out"
 
+# 프로젝트의 명령이 engsys 를 다시 부를 수 있다. 이 실행에만 맞는 값을 물려주면 그 engsys 가 다른
+# checkout 이나 다른 프로젝트의 것으로 판정한다.
+cp "$contract" "$temporary/contract"
+sed "s/printf project-verification/env/" "$temporary/contract" >"$contract"
+(export ENGSYS_PINNED=1; engsys verify >"$temporary/out")
+grep -Fxq 'ENGSYS_USE_CHECKOUT=1' "$temporary/out" || fail 'the project command did not print its environment'
+if grep '^ENGSYS_' "$temporary/out" | grep -v '^ENGSYS_USE_CHECKOUT='; then
+  fail 'an internal variable reached a project command'
+fi
+cp "$temporary/contract" "$contract"
+
 if "$system_root/bin/engsys" init --project "$project" --verify 'printf ok' >/dev/null 2>&1; then
   fail 'init overwrote an existing contract'
 fi

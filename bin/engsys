@@ -7,8 +7,10 @@ set -eu
 # cache worktree 를 상대로 도는 git 호출까지 호출자의 index 를 집어 전 파일을 변경으로 읽고,
 # 멀쩡한 cache 를 "local changes" 로 죽인다. 대상 저장소는 언제나 git -C 로 지정한다.
 unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_NAMESPACE
-# 판정하는 코드는 언제나 이 파일이 든 checkout 의 것이다. 부른 쪽의 값을 물려받지 않는다.
-unset ENGSYS_SYSTEM_ROOT
+# 잠긴 revision 으로 넘겨받은 실행인지다. 이 실행에만 맞는 값이다. 물려주면 프로젝트의 명령이 다른
+# 프로젝트를 상대로 부른 engsys 가 그 프로젝트의 lock 을 읽지 않는다.
+pinned=${ENGSYS_PINNED:-}
+unset ENGSYS_PINNED
 
 # MSYS_NO_PATHCONV=1 을 건 채로 engsys 를 부르면 native git.exe 가 /c/Users/... 형태를 못 열고,
 # 실패는 "cached revision is invalid" 로 나와 멀쩡한 cache 를 의심하게 만든다. 자기 git 호출은
@@ -854,7 +856,6 @@ case "$command" in
   init|setup|doctor|upgrade|shellenv|help|-h|--help) ;;
   *) exec_locked_revision "$@" ;;
 esac
-export ENGSYS_SYSTEM_ROOT="$system_root"
 
 vcs() {
   vcs_action=${1:-help}

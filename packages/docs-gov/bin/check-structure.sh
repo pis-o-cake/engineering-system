@@ -35,7 +35,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-system_root=${ENGSYS_SYSTEM_ROOT:?ENGSYS_SYSTEM_ROOT is not set}
+system_root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 types_file="$system_root/packages/docs-gov/document-types.yaml"
 [ -f "$types_file" ] || fail "document type contract is missing: $types_file"
 [ -d "$project" ] || fail "project does not exist: $project"
