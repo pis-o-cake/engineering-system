@@ -83,10 +83,23 @@ cp "$temporary/commit-msg" "$project/.githooks/commit-msg"
 cp "$project/.claude/settings.json" "$temporary/settings"
 printf '{ "enabledPlugins": { "engsys@engineering-system": true } }\n' >"$project/.claude/settings.json"
 expect_fail 'a declaration that runs nothing' 'no Claude Code hook checks merge requests'
+# doctor 는 부를 때만 본다. 등록이 사라진 것은 push 와 CI 가 부르는 check 에서도 드러나야 한다.
+if "$system_root/bin/engsys" check --project "$project" >"$temporary/result" 2>&1; then
+  printf 'check accepted a project without the merge request hook\n' >&2; exit 1
+fi
+grep -Fq 'vcs.merge-request is declared, but the Claude Code hook lets a request' "$temporary/result"
 cp "$temporary/settings" "$project/.claude/settings.json"
 rm "$project/.claude/hooks/merge-request.sh"
 expect_fail 'a registered hook without its file' 'no Claude Code hook checks merge requests'
 cp "$system_root/templates/project/.claude/hooks/merge-request.sh" "$project/.claude/hooks/merge-request.sh"
+
+# 여기에는 있어도 Git 이 무시하면 팀원의 clone 에는 없다. git add 는 그 사실을 말하지 않는다.
+printf '.claude/*\n!.claude/settings.json\n!.claude/rules/\n' >"$project/.gitignore"
+if "$system_root/bin/engsys" check --project "$project" >"$temporary/result" 2>&1; then
+  printf 'check accepted a hook that a clone does not get\n' >&2; exit 1
+fi
+grep -Fq 'Git ignores .claude/hooks/merge-request.sh, so a clone does not get it' "$temporary/result"
+rm "$project/.gitignore"
 
 # 없는 revision 은 팀원의 clone 에서 실제로 막히는 상태다.
 cp "$project/.engsys/lock.yaml" "$temporary/lock"

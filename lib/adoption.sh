@@ -247,8 +247,9 @@ session_gate_works() {
   gate=$(sed -n 's/.*"command":[[:space:]]*"\(.*merge-request.*\)".*/\1/p' "$1/.claude/settings.json" 2>/dev/null \
     | sed -n '1p' | sed 's/\\"/"/g')
   [ -n "$gate" ] || return 1
+  # hook 은 PATH 에서 engsys 를 찾는다. CI 처럼 PATH 에 두지 않고 부른 경우에도 지금 도는 것으로 본다.
   printf '{"cwd":"%s","tool_input":{"command":"gh pr create --body probe"}}' "$1" \
-    | (cd "$1" && CLAUDE_PROJECT_DIR="$1" sh -c "$gate") 2>/dev/null \
+    | (cd "$1" && CLAUDE_PROJECT_DIR="$1" PATH="$system_root/bin:$PATH" sh -c "$gate") 2>/dev/null \
     | grep -Fq '"permissionDecision":"deny"'
 }
 

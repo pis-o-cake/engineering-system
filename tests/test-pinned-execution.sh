@@ -19,7 +19,9 @@ git -C "$system_root" config user.name 'Pinned Fixture'
 git -C "$system_root" config user.email 'fixture@example.test'
 git -C "$system_root" config core.hooksPath /dev/null
 cp "$system_root/bin/engsys" "$temporary/current"
-sed 's/check-message <file>/check-message <earlier>/' "$temporary/current" >"$system_root/bin/engsys"
+# 앞선 revision 은 세션 hook 의 명령도 모른다.
+sed -e 's/check-message <file>/check-message <earlier>/' -e 's/^    merge-request-hook) /    not-yet) /' \
+  "$temporary/current" >"$system_root/bin/engsys"
 git -C "$system_root" add -A
 git -C "$system_root" commit -q -m 'test: earlier revision'
 earlier=$(git -C "$system_root" rev-parse HEAD)
@@ -48,6 +50,14 @@ pin "$earlier"
 grep -Fq 'check-message <earlier>' "$temporary/out" || fail 'the locked revision did not answer'
 run verify --project "$project"
 grep -Fxq "engsys revision: $earlier" "$temporary/out" || fail 'verify ran another revision'
+# 올리는 명령은 새 revision 으로 판정한다. 옛 revision 이 새 hook 을 모른다고 거절하면 올릴 수 없다.
+cp "$project/.engsys/project.yaml" "$temporary/contract"
+printf "vcs:\n  merge-request:\n    target: 'main'\n" >>"$project/.engsys/project.yaml"
+if run doctor --project "$project"; then fail 'doctor missed a hook the locked revision cannot run'; fi
+grep -Fq 'no Claude Code hook checks merge requests' "$temporary/err" || fail 'doctor did not name the hook'
+run upgrade --project "$project"
+grep -Fq "$earlier -> $revision" "$temporary/out" || fail 'upgrade did not name both revisions'
+cp "$temporary/contract" "$project/.engsys/project.yaml"
 # 개발용 탈출구는 이 checkout 으로 되돌린다.
 (export ENGSYS_USE_CHECKOUT=1; run vcs --help --project "$project")
 grep -Fq 'check-message <file>' "$temporary/out" || fail 'ENGSYS_USE_CHECKOUT did not use this checkout'

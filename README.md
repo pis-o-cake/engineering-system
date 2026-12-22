@@ -70,7 +70,7 @@ hook an input they must reject, and names the command that fixes each problem it
 
 | Command | What it does |
 |---|---|
-| `engsys check` | Judges everything the contract declares, without running project code |
+| `engsys check` | Judges everything the contract declares, without running the project's own commands |
 | `engsys verify` | Runs `check`, then the commands the project declares |
 | `engsys verify --push` | Does the same for each commit a push sends; the `pre-push` hook calls it |
 | `engsys doctor` | Reports whether the hooks and the locked revision work, and changes nothing |

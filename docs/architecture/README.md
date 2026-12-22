@@ -62,7 +62,9 @@ same for another project while engsys is being changed.
 ```text
 engsys check
   → contract: known keys, blocks that were declared but not read, leftovers of earlier revisions
+  → files a clone needs: none of them is ignored by Git
   → branch and tracker settings
+  → the Claude Code hook, if the contract declares merge requests: it rejects a request it must reject
   → structure of every assigned document
   → lock
 
@@ -100,7 +102,8 @@ that needs certainty runs `engsys verify` in its CI. This repository has no CI, 
 result from the developer's machine.
 
 `doctor` gives the commit hook and the Claude Code hook an input they must reject. It reports a hook
-that lets the input through as a failure, even when the settings declare it.
+that lets the input through as a failure, even when the settings declare it. `check` tests the Claude
+Code hook the same way, because it arrives with the clone and so has to work in every clone.
 
 ## Document structure checks
 

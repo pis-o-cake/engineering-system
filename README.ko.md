@@ -67,7 +67,7 @@ cd /내/프로젝트 && engsys setup
 
 | 명령 | 동작 |
 |---|---|
-| `engsys check` | 프로젝트 코드 실행 없이 계약에 선언된 것 전부 판정 |
+| `engsys check` | 프로젝트의 명령 실행 없이 계약에 선언된 것 전부 판정 |
 | `engsys verify` | `check` 후 프로젝트가 선언한 명령 실행 |
 | `engsys verify --push` | push할 commit마다 같은 검사. `pre-push` hook이 호출 |
 | `engsys doctor` | hook과 고정 revision의 동작 여부 보고. 변경 없음 |

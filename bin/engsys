@@ -51,8 +51,8 @@ Usage:
   engsys vcs <tracker|check-tracker> [--project <directory>]
   engsys shellenv
 
-  check judges everything the contract declares without running project code. verify also runs the
-  project's own commands. verify --push reads the refs Git gives a pre-push hook on stdin.
+  check judges everything the contract declares without running the project's own commands. verify
+  runs them too. verify --push reads the refs Git gives a pre-push hook on stdin.
   upgrade checks the project with this checkout and, with --apply, locks its revision.
 
 Environment:
@@ -625,6 +625,11 @@ check_contract() {
   for leftover in generated-paths.txt hooks.txt reviews; do
     [ ! -e "$1/.engsys/$leftover" ] || die "engsys no longer reads .engsys/$leftover; delete it"
   done
+  # Git 이 무시하는 파일은 clone 에 없다. 여기서는 검사가 돌고 팀원에게서는 돌지 않는다.
+  ignored_file=$(cd "$1" && git check-ignore .engsys/project.yaml .engsys/lock.yaml .claude/settings.json \
+    .claude/hooks/merge-request.sh .claude/rules/engineering-system.md .githooks/commit-msg \
+    .githooks/pre-push | sed -n '1p')
+  [ -z "$ignored_file" ] || die "Git ignores $ignored_file, so a clone does not get it; change .gitignore"
 
   require_known_keys "$contract" '' 'project|commands|documentation|vcs'
   # 오타 난 변형은 아무 platform 에서도 실행되지 않는다. 조용히 무시하면 검사하지 않은 것을 통과시킨다.
@@ -646,6 +651,11 @@ check_contract() {
   done
   vcs check-settings --project "$1"
   vcs check-tracker --project "$1"
+  # 등록이 사라져도 다른 검사는 모두 통과한다. 세션이 아니라 push 와 CI 에서 드러나야 한다.
+  if [ -n "$(contract_block vcs merge-request "$contract")" ] && ! session_gate_works "$1"; then
+    die "vcs.merge-request is declared, but the Claude Code hook lets a request without a readable body through
+  register it: $system_root/templates/project/.claude"
+  fi
   if grep -q '^  authoring:' "$contract"; then docs check --project "$1"; fi
 }
 
@@ -761,7 +771,9 @@ upgrade() {
   lock="$project_dir/.engsys/lock.yaml"
   [ -f "$lock" ] || die "missing .engsys/lock.yaml; run engsys init first"
   printf '%s\n' "engsys for $project_dir: $(lock_revision "$lock") -> $(system_revision)"
-  # 새 revision 이 이 프로젝트를 받아들일 때만 lock 을 쓴다. 실패하면 되돌릴 것이 없다.
+  # 새 revision 이 이 프로젝트를 받아들일 때만 lock 을 쓴다. 실패하면 되돌릴 것이 없다. hook 이 부르는
+  # engsys 도 이 checkout 이어야 한다. lock 은 아직 옛 revision 을 가리킨다.
+  export ENGSYS_USE_CHECKOUT=1
   check_contract "$project_dir"
   if [ "$apply" = false ]; then
     printf '%s\n' 'The new revision accepts this project. Nothing was written; add --apply to write the lock.'
