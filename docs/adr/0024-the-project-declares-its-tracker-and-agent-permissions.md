@@ -3,7 +3,7 @@ type: decision-record
 id: 0024
 status: accepted
 date: 2026-09-10
-superseded-in-part-by: 0027
+superseded-in-part-by: 0027, 0028
 ---
 
 # 0024. The project declares its tracker and agent permissions

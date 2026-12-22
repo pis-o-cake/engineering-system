@@ -1,7 +1,0 @@
-# Frontmatter and status vocabulary of this repository's historical records. tools/check-documentation.py
-# reads it through documentation.policy in .engsys/project.yaml.
-historical-records:
-  required-frontmatter: [type, status]
-  statuses:
-    design: [draft, review, approved, implementing, implemented, superseded, obsolete]
-    adr: [proposed, accepted, deprecated, superseded, rejected]

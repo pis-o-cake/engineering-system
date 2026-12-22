@@ -19,8 +19,6 @@ fail() { printf '%s\n' "$1" >&2; cat "$temporary/out" "$temporary/err" >&2; exit
 # 물려받는다.
 engsys vcs tracker
 [ ! -s "$temporary/out" ] || fail 'a project without a tracker declaration must print nothing'
-engsys vcs check-tracker
-[ ! -s "$temporary/out" ] || fail 'a project without a tracker declaration is not checked'
 
 cat >>"$project/.engsys/project.yaml" <<'EOF'
 
@@ -39,7 +37,6 @@ vcs:
       create: 'allowed'
       close: 'ask'
 EOF
-python3 "$system_root/tools/validate-contract.py" project "$project/.engsys/project.yaml" >/dev/null
 
 # 선언한 값을 그대로 답한다.
 engsys vcs tracker || fail 'tracker must resolve a declared block'
@@ -54,27 +51,6 @@ grep -q "^default-assignee	미정$" "$temporary/out" || fail 'an undeclared assi
 grep -q "^agent	create	allowed$" "$temporary/out" || fail 'a declared permission must win'
 grep -q "^agent	comment	ask$" "$temporary/out" || fail 'an undeclared permission must fall back to the contract'
 grep -q "^agent	accept-risk	ask$" "$temporary/out" || fail 'accept-risk must default to ask'
-
-engsys vcs check-tracker || fail 'a valid declaration must pass'
-
-# 사람이 판단할 것을 프로젝트가 열 수 없다.
-cp "$project/.engsys/project.yaml" "$temporary/contract"
-sed "s/      close: 'ask'/      close: 'ask'\n      accept-risk: 'allowed'/" "$temporary/contract" \
-  >"$project/.engsys/project.yaml"
-if engsys vcs check-tracker; then
-  fail 'accept-risk must not be delegated to the agent'
-fi
-grep -Fq '사람이 판단한다' "$temporary/err" || fail 'the refusal did not name the reason'
-cp "$temporary/contract" "$project/.engsys/project.yaml"
-
-# provider 는 선언한 것 중에서만 고른다.
-sed "s/    provider: 'gitlab'/    provider: 'jira'/" "$temporary/contract" \
-  >"$project/.engsys/project.yaml"
-if engsys vcs check-tracker; then
-  fail 'an unsupported provider must be refused'
-fi
-grep -Fq '지원하지 않는 provider' "$temporary/err" || fail 'the refusal did not name the provider'
-cp "$temporary/contract" "$project/.engsys/project.yaml"
 
 # --- merge request 본문의 누락 확인 ---
 body="$temporary/body.md"

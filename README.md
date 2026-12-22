@@ -40,11 +40,11 @@ cd /my/project
 engsys setup
 ```
 
-`setup` detects the verify command, the source paths, the branches and the language of the commit
-messages, and shows the contract it would write. It also names the hooks in `.git/hooks` that would
-stop running. It asks before every change and ends with `engsys doctor`. `--yes` accepts every step.
-If it stops, it names the step, the next command and a file with the full output. Nothing is rolled
-back, so fix the cause and run it again.
+`setup` detects the verify command, the branches and the language of the commit messages, and shows
+the contract it would write. It also names the hooks in `.git/hooks` that would stop running. It asks
+before every change and ends with `engsys doctor`. `--yes` accepts every step. If it stops, it names
+the step, the next command and a file with the full output. Nothing is rolled back, so fix the cause
+and run it again.
 
 ### 3. Commit the files
 
@@ -86,9 +86,6 @@ lists all options.
 ## The contract
 
 ```yaml
-project:
-  name: 'my-service'
-
 commands:
   # Proves that the code works.
   verify: 'npm test'
@@ -130,10 +127,13 @@ documentation:
         type: 'decision-record'
 ```
 
-Only `project.name` and `commands.verify` are required. What a project does not declare is not
-checked, and a key that `engsys` does not read is an error. The [schema](schemas/project.schema.json)
-is the full definition. `engsys` reads two-space indentation, single-quoted values and `[a, b]` lists,
-and a comment needs its own line.
+Only `commands.verify` is required. What a project does not declare is not checked, and a key that
+`engsys` does not read is an error. [`lib/project.rules`](lib/project.rules) lists every key and the
+values it takes.
+
+`engsys` reads a part of YAML: indented keys and lists, values on one line and `[a, b]`. A comment
+needs its own line. It rejects the rest and names the line, because a declaration that it skipped
+would look like one that passed.
 
 When a command differs by OS, such as a Python virtual environment, add `verify-macos`,
 `verify-linux` or `verify-windows` next to `verify`.

@@ -1,10 +1,3 @@
-project:
-  name: 'engineering-system'
-  source-of-truth:
-    contract: 'schemas/'
-    rules: 'packages/'
-    command: 'bin/engsys'
-
 commands:
   verify: 'sh tests/test-all.sh'
 
@@ -39,8 +32,6 @@ vcs:
       commit-deadline: 'ask'
 
 documentation:
-  policy: 'packages/docs-gov/policy.yaml'
-  architecture: 'docs/architecture/README.md'
   authoring:
     assign:
       - path: 'README.md'
@@ -65,10 +56,3 @@ documentation:
     deferred:
       - 'docs/design/0001-foundation.md'
       - 'docs/design/0002-document-authoring-contracts.md'
-  lifecycle:
-    design:
-      path: 'docs/design'
-      frozen-status: ['implemented']
-    adr:
-      path: 'docs/adr'
-      frozen-status: ['accepted']

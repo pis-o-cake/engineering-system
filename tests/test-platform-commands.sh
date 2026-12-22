@@ -10,7 +10,7 @@ trap 'rm -rf "$temporary"' 0
 project="$temporary/project"
 mkdir -p "$project"
 git -C "$project" init -q
-"$system_root/bin/engsys" init --project "$project" --name platform-fixture \
+"$system_root/bin/engsys" init --project "$project" \
   --verify 'printf base-verify\n' >/dev/null
 
 contract="$project/.engsys/project.yaml"
@@ -54,7 +54,7 @@ if engsys check --project "$project" >"$temporary/out" 2>&1; then
   printf 'check must refuse an unknown commands key\n' >&2
   exit 1
 fi
-grep -Fq 'has a key engsys does not read: commands.verify-win' "$temporary/out"
+grep -Fq 'engsys reads no key commands.verify-win' "$temporary/out"
 
 # 기본 선언이 이 platform 에서 실행되지 않으면 해법을 실패 지점에서 알려 준다.
 # verify-windows 라는 답이 표준 안에 있는데 shell 의 127 만 흘리면 아무도 찾지 못한다.
@@ -74,7 +74,7 @@ grep -Fq "declare commands.verify-$platform" "$temporary/out" || {
 generated="$temporary/generated"
 mkdir -p "$generated/docs/architecture"
 git -C "$generated" init -q
-"$system_root/bin/engsys" init --project "$generated" --name generated-fixture \
+"$system_root/bin/engsys" init --project "$generated" \
   --verify 'printf base-verify\n' \
   --generated docs/architecture/data-model.md 'printf base-generated\n' >/dev/null
 
@@ -96,7 +96,7 @@ if engsys verify --project "$generated" >"$temporary/out" 2>&1; then
   printf 'a generated record without the base command must fail\n' >&2
   exit 1
 fi
-grep -Fq 'requires output and command' "$temporary/out"
+grep -Fq 'documentation.generated[1].command is missing' "$temporary/out"
 
 # 프로젝트가 선언한 명령은 호출자의 환경 그대로 돈다. engsys 는 native git 이 MSYS 경로를
 # 읽도록 MSYS_NO_PATHCONV 를 자기 구간에서만 지운다. 그 설정을 계약 명령에서까지 빼앗으면
@@ -104,7 +104,7 @@ grep -Fq 'requires output and command' "$temporary/out"
 passthrough="$temporary/passthrough"
 mkdir -p "$passthrough"
 git -C "$passthrough" init -q
-"$system_root/bin/engsys" init --project "$passthrough" --name passthrough-fixture \
+"$system_root/bin/engsys" init --project "$passthrough" \
   --verify 'printf "pathconv=%s\n" "${MSYS_NO_PATHCONV-unset}"' >/dev/null
 MSYS_NO_PATHCONV=1 ENGSYS_USE_CHECKOUT=1 "$system_root/bin/engsys" verify \
   --project "$passthrough" >"$temporary/out" 2>&1

@@ -185,6 +185,7 @@ printf '# 외부 원문\n' >"$project/docs/external/notice.md"
 printf '# 배정 없음\n' >"$project/docs/loose.md"
 accept
 grep -Fq '1 assigned documents' "$temporary/result"
+grep -Fq '유형 미배정: docs/loose.md' "$temporary/result"
 
 # --path 는 그 문서 하나만 본다. 배정 밖 경로와 없는 파일은 오류가 아니다.
 one() { "$system_root/bin/engsys" docs check --project "$project" --path "$1" >"$temporary/result" 2>&1; }

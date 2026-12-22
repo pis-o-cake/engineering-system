@@ -22,10 +22,13 @@ cp "$system_root/bin/engsys" "$temporary/current"
 # 앞선 revision 은 세션 hook 의 명령도 모른다.
 sed -e 's/check-message <file>/check-message <earlier>/' -e 's/^    merge-request-hook) /    not-yet) /' \
   "$temporary/current" >"$system_root/bin/engsys"
+# 지금은 거절하는 표기 하나도 읽는다.
+{ printf '{ sub(/ # earlier$/, "") }\n'; cat "$source_root/lib/contract.awk"; } >"$system_root/lib/contract.awk"
 git -C "$system_root" add -A
 git -C "$system_root" commit -q -m 'test: earlier revision'
 earlier=$(git -C "$system_root" rev-parse HEAD)
 cat "$temporary/current" >"$system_root/bin/engsys"
+cat "$source_root/lib/contract.awk" >"$system_root/lib/contract.awk"
 git -C "$system_root" commit -qam 'test: current revision'
 revision=$(git -C "$system_root" rev-parse HEAD)
 
@@ -56,6 +59,26 @@ if run doctor --project "$project"; then fail 'doctor missed a hook the locked r
 grep -Fq 'no Claude Code hook checks merge requests' "$temporary/err" || fail 'doctor did not name the hook'
 run upgrade --project "$project"
 grep -Fq "$earlier -> $revision" "$temporary/out" || fail 'upgrade did not name both revisions'
+
+# 잠긴 revision 만 읽는 계약이다. 검사는 통과하고, 무엇을 선언했는지 모르는 doctor 는 문제가 없다고 하지 않는다.
+printf "    # 한 줄을 차지하는 주석\n" >>"$project/.engsys/project.yaml"
+sed "s/^    target: 'main'/& # earlier/" "$project/.engsys/project.yaml" >"$temporary/newer"
+cp "$temporary/newer" "$project/.engsys/project.yaml"
+if run doctor --project "$project"; then fail 'doctor reported no problem in a contract it could not read'; fi
+grep -Fq 'this engsys cannot read the contract, so it checked neither the hooks nor the lock' "$temporary/err" \
+  || fail 'doctor did not say what it left unchecked'
+grep -Fq 'line 5: a comment after a value' "$temporary/err" || fail 'doctor did not name the line'
+# 다른 저장소의 요청은 그 저장소가 잠근 revision 이 판정한다. 여기서 읽지 못한다고 대신 막지 않는다.
+printf '## 요약\n\nx\n\n## 변경 사항\n\n- x\n\n## 검증\n\n- x\n\n## 영향 및 후속 작업\n\n없음\n' >"$temporary/body.md"
+request() {
+  printf '{"cwd":"%s","tool_input":{"command":"gh pr create --body-file %s"}}' "$project" "$1" >"$temporary/request"
+  (export ENGSYS_PINNED=1; run vcs merge-request-hook) <"$temporary/request"
+}
+request "$temporary/body.md"
+[ ! -s "$temporary/out" ] || fail 'the hook judged a contract that another revision reads'
+printf '\n## 배경\n\nx\n' >>"$temporary/body.md"
+request "$temporary/body.md"
+grep -Fq '"permissionDecision":"deny"' "$temporary/out" || fail 'the locked revision did not judge the body'
 cp "$temporary/contract" "$project/.engsys/project.yaml"
 # 개발용 탈출구는 이 checkout 으로 되돌린다.
 (export ENGSYS_USE_CHECKOUT=1; run vcs --help --project "$project")

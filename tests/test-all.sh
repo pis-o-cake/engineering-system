@@ -70,7 +70,6 @@ export PATH="$guard/bin:$PATH"
     [ "$test_file" = "$test_root/test-all.sh" ] || printf 'sh tests/%s\n' "${test_file##*/}"
   done
   for test_file in "$test_root"/test-*.py; do printf 'python3 tests/%s\n' "${test_file##*/}"; done
-  printf '%s\n' 'python3 tools/check-documentation.py'
 } >"$guard/checks"
 : >"$guard/finished"
 total=$(wc -l <"$guard/checks" | tr -d ' ')
@@ -78,6 +77,7 @@ total=$(wc -l <"$guard/checks" | tr -d ' ')
 # 절반만 쓴다. 다른 작업과 함께 돌 때 시험이 서로를 늦춰 시간 초과로 실패하지 않게 한다.
 cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf 2)
 jobs=${ENGSYS_TEST_JOBS:-$(((cores + 1) / 2))}
+unset ENGSYS_TEST_JOBS
 started=$(date +%s)
 awk '{ print NR }' "$guard/checks" | xargs -n 1 -P "$jobs" sh "$0" --run "$guard"
 

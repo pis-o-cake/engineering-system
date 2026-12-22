@@ -39,7 +39,7 @@ cmp "$temporary/old-lock" "$lock"
 cp "$project/.engsys/project.yaml" "$temporary/contract"
 printf "system:\n  profile: 'baseline'\n" >>"$project/.engsys/project.yaml"
 if upgrade --apply; then fail 'upgrade accepted a contract the new revision rejects'; fi
-grep -Fq 'has a key engsys does not read: system' "$temporary/out" || fail 'the reason is missing'
+grep -Fq 'engsys reads no key system' "$temporary/out" || fail 'the reason is missing'
 cmp "$temporary/old-lock" "$lock"
 cp "$temporary/contract" "$project/.engsys/project.yaml"
 
@@ -57,6 +57,12 @@ fi
 grep -Fq 'run: engsys upgrade --apply' "$temporary/out" || fail 'check did not name the command that writes the lock'
 upgrade --apply || fail 'upgrade did not write the missing lock'
 grep -Fq "none -> $current" "$temporary/out" || fail 'upgrade did not say that nothing was locked'
+"$system_root/bin/engsys" check --project "$project" >/dev/null
+
+# 병합 충돌이 남아 읽을 수 없는 lock 도 다시 쓴다.
+printf '<<<<<<< HEAD\n' >>"$lock"
+upgrade --apply || fail 'upgrade did not replace an unreadable lock'
+grep -Fq "unreadable -> $current" "$temporary/out" || fail 'upgrade did not say that the lock was unreadable'
 "$system_root/bin/engsys" check --project "$project" >/dev/null
 
 printf 'ok upgrade writes the lock only after the new revision accepts the project\n'

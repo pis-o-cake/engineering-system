@@ -202,7 +202,7 @@ setup_body() {
   fi
 
   setup_say '남은 것'
-  grep -q '^  authoring:' "$project_dir/.engsys/project.yaml" 2>/dev/null \
+  contract_has "$(read_contract "$project_dir/.engsys/project.yaml")" documentation.authoring \
     && setup_ok '문서 유형 배정이 선언돼 있다' \
     || setup_note '문서 유형 배정이 없다. 문서를 만들 때 documentation.authoring 에 경로를 배정한다'
   setup_note '.engsys/, .githooks/, .claude/, .gitattributes 를 commit 한다. 그래야 팀원이 같은 계약을 받는다'
@@ -352,8 +352,13 @@ doctor() {
       "run: engsys check --project $project_dir"
   fi
 
-  contract="$project_dir/.engsys/project.yaml"
-  if ! grep -q '^  commit:' "$contract"; then
+  # 위의 판정은 잠긴 revision 이 했다. 거기서 통과한 계약도 이 checkout 은 읽지 못할 수 있다. 무엇을 선언했는지
+  # 모르면 나머지를 볼 수 없으므로, 보지 않은 것을 문제가 없다고 하지 않는다.
+  if ! contract=$(read_contract "$project_dir/.engsys/project.yaml" 2>&1); then
+    doctor_report fail 'this engsys cannot read the contract, so it checked neither the hooks nor the lock' "$contract"
+    doctor_finish
+  fi
+  if ! contract_has "$contract" vcs.commit; then
     doctor_report warn 'the contract declares no vcs.commit, so commit messages are not checked'
   elif commit_gate_works "$project_dir"; then
     doctor_report ok 'the commit hook rejects a message that breaks the contract'
@@ -367,7 +372,7 @@ doctor() {
     doctor_report fail 'no push hook runs engsys' \
       "$(hook_fix "$project_dir" pre-push 'engsys verify --push, with the refs from its stdin')"
   fi
-  if ! grep -q '^  merge-request:' "$contract"; then
+  if ! contract_has "$contract" vcs.merge-request; then
     doctor_report warn 'the contract declares no vcs.merge-request, so merge requests are not checked'
   elif session_gate_works "$project_dir"; then
     doctor_report ok 'the Claude Code hook rejects a merge request without a readable body'
@@ -379,7 +384,7 @@ doctor() {
   # 표준 저장소는 자기를 고정하지 않으므로 lock 이 없다.
   [ "$project_dir" != "$system_root" ] || doctor_finish
   lock="$project_dir/.engsys/lock.yaml"
-  locked=$(lock_revision "$lock")
+  locked=$(lock_revision "$lock" 2>/dev/null) || locked=
   if [ -z "$locked" ]; then
     doctor_report fail 'lock has no system revision' 'run: engsys upgrade --apply'
   elif git -C "$system_root" cat-file -e "$locked^{commit}" 2>/dev/null; then

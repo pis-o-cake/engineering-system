@@ -17,7 +17,7 @@ usage() {
 Usage:
   engsys docs check [--project <directory>] [--path <document>]
 
-  --path checks one document and skips the contract check. An unassigned path is not an error.
+  --path checks one document. An unassigned path is not an error.
 
 Types come from packages/docs-gov/document-types.yaml at the locked revision. Path assignments,
 deferrals, and exemptions come from documentation.authoring in the project contract.
@@ -41,6 +41,8 @@ types_file="$system_root/packages/docs-gov/document-types.yaml"
 [ -d "$project" ] || fail "project does not exist: $project"
 project=$(CDPATH= cd -- "$project" && pwd -P)
 [ -f "$project/.engsys/project.yaml" ] || fail "project contract not found: $project/.engsys/project.yaml"
+. "$system_root/lib/contract.sh"
+declared=$(project_contract "$project") || exit 2
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' 0
@@ -49,103 +51,34 @@ trap 'exit 130' 2
 trap 'exit 143' 15
 tab=$(printf '\t')
 
-# Flatten the type contract: "rule<TAB>type<TAB>field<TAB>value",
-# "section<TAB>type<TAB>order<TAB>key<TAB>pattern", "alias<TAB>declared<TAB>canonical".
-awk '
-  function unq(text) {
-    gsub(/^[ \t]+|[ \t]+$/, "", text)
-    if (text ~ /^\047.*\047$/) { text = substr(text, 2, length(text) - 2); gsub(/\047\047/, "\047", text) }
-    return text
-  }
-  function emit_list(type_name, field, text,   count, parts, index_part, value) {
-    sub(/^\[/, "", text); sub(/\]$/, "", text)
-    count = split(text, parts, ",")
-    for (index_part = 1; index_part <= count; index_part++) {
-      value = unq(parts[index_part])
-      if (value != "") print "rule\t" type_name "\t" field "\t" value
-    }
-  }
-  /^types:$/ { mode = "types"; next }
-  /^aliases:$/ { mode = "aliases"; next }
-  /^[A-Za-z]/ { mode = ""; next }
-  mode == "aliases" && /^  [A-Za-z0-9_-]+:/ {
-    line = $0; sub(/^  /, "", line); position = index(line, ":")
-    print "alias\t" substr(line, 1, position - 1) "\t" unq(substr(line, position + 1))
-    next
-  }
-  mode == "types" && /^  [A-Za-z0-9_-]+:$/ {
-    name = $0; sub(/^  /, "", name); sub(/:$/, "", name); in_sections = 0; order = 0; next
-  }
-  mode == "types" && /^    sections:$/ { in_sections = 1; next }
-  mode == "types" && /^    [a-z-]+:/ {
-    in_sections = 0
-    line = $0; sub(/^    /, "", line); position = index(line, ":")
-    field = substr(line, 1, position - 1); value = substr(line, position + 1)
-    gsub(/^[ \t]+|[ \t]+$/, "", value)
-    if (value ~ /^\[/) emit_list(name, field, value)
-    else if (value != "") print "rule\t" name "\t" field "\t" unq(value)
-    next
-  }
-  in_sections && /^      - key:/ { line = $0; sub(/^      - key:/, "", line); key = unq(line); order++; next }
-  in_sections && /^        pattern:/ {
-    line = $0; sub(/^        pattern:/, "", line)
-    print "section\t" name "\t" order "\t" key "\t" unq(line)
-    next
-  }
-' "$types_file" >"$work/types"
-[ -s "$work/types" ] || fail 'document-types.yaml declares no types'
-
-# Flatten documentation.authoring: "assign<TAB>path<TAB>type", "deferred<TAB>path", "exempt<TAB>path".
-awk '
-  function unq(text) {
-    gsub(/^[ \t]+|[ \t]+$/, "", text)
-    if (text ~ /^\047.*\047$/) { text = substr(text, 2, length(text) - 2); gsub(/\047\047/, "\047", text) }
-    return text
-  }
-  /^documentation:$/ { in_documentation = 1; next }
-  /^[A-Za-z]/ { in_documentation = 0 }
-  in_documentation && /^  authoring:$/ { in_authoring = 1; key = ""; next }
-  in_documentation && /^  [a-z-]+:/ { in_authoring = 0 }
-  in_authoring && /^    [a-z-]+:/ {
-    line = $0; sub(/^    /, "", line); sub(/:.*$/, "", line); key = line; next
-  }
-  in_authoring && key == "assign" && /^      - path:/ {
-    line = $0; sub(/^      - path:/, "", line); pending = unq(line); next
-  }
-  in_authoring && key == "assign" && /^        type:/ {
-    line = $0; sub(/^        type:/, "", line)
-    if (pending != "") print "assign\t" pending "\t" unq(line)
-    pending = ""; next
-  }
-  in_authoring && (key == "deferred" || key == "exempt") && /^      - / {
-    line = $0; sub(/^      - /, "", line); print key "\t" unq(line); next
-  }
-' "$project/.engsys/project.yaml" >"$work/authoring"
-
-grep "^assign$tab" "$work/authoring" >"$work/assign" 2>/dev/null || : >"$work/assign"
-grep "^deferred$tab" "$work/authoring" >"$work/deferred" 2>/dev/null || : >"$work/deferred"
-grep "^exempt$tab" "$work/authoring" >"$work/exempt" 2>/dev/null || : >"$work/exempt"
+standard=$(read_contract "$types_file") || exit 2
+printf '%s\n' "$standard" >"$work/types"
+contract_rows "$declared" documentation.authoring.assign path type >"$work/assign"
+contract_values "$declared" 'documentation.authoring.deferred[]' >"$work/deferred"
+contract_values "$declared" 'documentation.authoring.exempt[]' >"$work/exempt"
+contract_values "$declared" 'documentation.generated[].output' >"$work/generated"
 if [ ! -s "$work/assign" ]; then
   [ -z "$single_path" ] || exit 0
   fail 'project contract declares no documentation.authoring.assign entries'
 fi
+# 없는 유형을 배정하면 그 자리에 문서를 만들 때까지 아무도 모른다.
+for type_name in $(cut -f 2 "$work/assign" | sort -u); do
+  contract_has "$standard" "types.$type_name" \
+    || fail "documentation.authoring.assign names a type that does not exist: $type_name"
+done
 # An assignment may name a path that holds no document yet. A path that does not exist at all
 # is a stale declaration, and every such entry means the check is not looking at anything.
 existing_assignments=0
-while IFS="$tab" read -r _ pattern _; do
-  [ -n "$pattern" ] || continue
+while IFS="$tab" read -r pattern _; do
   case "$pattern" in
     *[*?]*) existing_assignments=$((existing_assignments + 1)) ;;
     *) [ ! -e "$project/$pattern" ] || existing_assignments=$((existing_assignments + 1)) ;;
   esac
 done <"$work/assign"
 # 아직 만들지 않은 경로를 배정하는 것은 정상이다 — 그 자리에 문서를 만들면 유형이 정해져 있다.
-# 낡은 선언과 구분할 방법이 없으므로 막지 않고 알린다. 들여쓰기를 잘못 쓴 선언은 engsys check 가
-# 이미 오류로 잡는다.
+# 낡은 선언과 구분할 방법이 없으므로 막지 않고 알린다.
 stale_assignments=false
 [ "$existing_assignments" -gt 0 ] || stale_assignments=true
-awk -v requested=output -f "$system_root/lib/generated-documents.awk" "$project/.engsys/project.yaml" \
-  >"$work/generated"
 
 set_glob() {
   case "$1" in
@@ -154,9 +87,8 @@ set_glob() {
   esac
 }
 listed() {
-  # $1 relative path, $2 file of "<key><TAB><pattern>" lines
-  while IFS="$tab" read -r _ pattern; do
-    [ -n "$pattern" ] || continue
+  # $1 relative path, $2 file with one pattern per line
+  while IFS= read -r pattern; do
     [ "$1" = "$pattern" ] && return 0
     set_glob "$pattern"
     case "$1" in $candidate) return 0 ;; esac
@@ -166,8 +98,7 @@ listed() {
 assigned_type() {
   best_length=0
   best_type=
-  while IFS="$tab" read -r _ pattern type_name; do
-    [ -n "$pattern" ] || continue
+  while IFS="$tab" read -r pattern type_name; do
     matched=false
     if [ "$1" = "$pattern" ]; then
       matched=true

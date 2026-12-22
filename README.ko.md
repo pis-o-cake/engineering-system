@@ -41,7 +41,7 @@ cd /내/프로젝트
 engsys setup
 ```
 
-- 감지: 검증 명령, 소스 경로, branch, 커밋 메시지의 언어. 작성할 계약 전문을 먼저 표시
+- 감지: 검증 명령, branch, 커밋 메시지의 언어. 작성할 계약 전문을 먼저 표시
 - 등록 후 멈추는 `.git/hooks`의 기존 hook도 미리 표시
 - 변경마다 질문, 마지막에 `engsys doctor` 실행. 질문 생략: `--yes`
 - 중단 시: 멈춘 단계, 다음 명령, 전체 출력 파일 표시. 롤백 없음 → 원인 수정 후 재실행
@@ -83,9 +83,6 @@ cd /내/프로젝트 && engsys setup
 ## 계약
 
 ```yaml
-project:
-  name: 'my-service'
-
 commands:
   # 코드가 동작함을 증명하는 명령
   verify: 'npm test'
@@ -127,10 +124,10 @@ documentation:
         type: 'decision-record'
 ```
 
-- 필수: `project.name`, `commands.verify`
+- 필수: `commands.verify`
 - 선언하지 않은 것: 검사 없음. `engsys`가 읽지 않는 key: 오류
-- 전체 정의: [schema](schemas/project.schema.json)
-- 지원 문법: 2칸 들여쓰기, 작은따옴표 값, `[a, b]` 목록. 주석은 별도 줄에만
+- 전체 key와 쓸 수 있는 값: [`lib/project.rules`](lib/project.rules)
+- 지원 문법: YAML의 일부 — 들여쓴 key와 목록, 한 줄에 쓴 값, `[a, b]`. 주석은 별도 줄에만. 그 밖의 표기는 줄 번호와 함께 거절(건너뛴 선언은 통과한 것처럼 보이기 때문)
 - OS마다 명령이 다를 때(Python 가상환경 등): `verify` 옆에 `verify-macos`·`verify-linux`·`verify-windows` 추가
 
 ### 커밋, branch, merge request

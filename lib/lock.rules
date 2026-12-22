@@ -1,0 +1,5 @@
+# .engsys/lock.yaml 의 전부다. engsys upgrade --apply 가 쓴다.
+lock-version        required =1
+system              required
+system.repository   required
+system.revision     required

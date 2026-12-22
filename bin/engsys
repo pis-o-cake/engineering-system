@@ -51,7 +51,7 @@ Usage:
   engsys vcs check-merge-request [<file>] [--title <text>] [--project <directory>]
   engsys vcs merge-request-hook
   engsys vcs <base-branch|check-settings|settings> [--project <directory>] [--branch <name>]
-  engsys vcs <tracker|check-tracker> [--project <directory>]
+  engsys vcs tracker [--project <directory>]
   engsys shellenv
 
   check judges everything the contract declares without running the project's own commands. verify
@@ -67,28 +67,14 @@ Options for init:
   --detect                    Fill unset declarations by inspecting the project
   --dry-run                   Show what init would write and change nothing
   --hooks                     Write .githooks/commit-msg and pre-push and register them
-  --name <name>               Project name (default: directory name)
   --verify <command>          Project-native verification command (required)
-  --source <name=path>        Source-of-truth path; repeatable
-  --policy <path>             Documentation policy path
-  --architecture <path>       Current architecture document path
   --generated <path> <command>
                               Generated document output and its check command; repeatable
-  --lifecycle <name> <path> <statuses>
-                              Historical record path and comma-separated frozen statuses; repeatable
 EOF
 }
 
 yaml_quote() {
   printf "'%s'" "$(printf %s "$1" | sed "s/'/''/g")"
-}
-
-yaml_unquote() {
-  value=$1
-  case "$value" in
-    \'*\') value=${value#\'}; value=${value%\'}; value=$(printf %s "$value" | sed "s/''/'/g") ;;
-  esac
-  printf %s "$value"
 }
 
 require_value() {
@@ -111,6 +97,15 @@ require_relative_path() {
   esac
 }
 
+# 계약의 값은 한 줄이고 탭이 없다. init 이 자기가 읽지 못할 계약을 쓰지 않게 한다.
+require_one_line() {
+  case "$1" in
+    *"$(printf '\t')"*|*'
+'*) die "a value in the contract is one line without tabs: $1" ;;
+  esac
+}
+
+. "$system_root/lib/contract.sh"
 . "$system_root/lib/release.sh"
 . "$system_root/lib/adoption.sh"
 
@@ -125,142 +120,49 @@ current_platform() {
   esac
 }
 
-contract_command() {
-  command=$(sed -n "s/^  $2:[[:space:]]*//p" "$1" | sed -n '1p')
-  yaml_unquote "$command"
-}
-
-# 이 platform 의 변형이 있으면 그것을, 없으면 기본 선언을 쓴다. 고르는 주체는 계약이지 사람이 아니다.
-project_verify_key() {
-  platform=${2:-$(current_platform)}
-  for key in "verify-$platform" verify; do
-    [ -z "$(contract_command "$1" "$key")" ] || { printf '%s' "$key"; return 0; }
-  done
-}
-
-project_verify_command() {
-  key=$(project_verify_key "$1" "${2:-}")
-  [ -n "$key" ] || return 0
-  contract_command "$1" "$key"
-}
-
-write_status_list() {
-  statuses=$1
-  old_ifs=$IFS
-  IFS=,
-  set -- $statuses
-  IFS=$old_ifs
-  [ "$#" -gt 0 ] || die "lifecycle requires at least one frozen status"
-
-  first=true
-  printf '['
-  for status in "$@"; do
-    [ -n "$status" ] || die "lifecycle contains an empty frozen status"
-    if [ "$first" = true ]; then
-      first=false
-    else
-      printf ', '
-    fi
-    yaml_quote "$status"
-  done
-  printf ']'
-}
-
+# 인자로 받지 않은 것은 init 이 정한 변수에서 읽는다.
 write_project_contract() {
   contract_dir=$1
-  name=$2
-  verify=$3
-  sources=$4
-  policy=$5
-  architecture=$6
-  generated=$7
-  lifecycles=$8
-
   {
-    printf '%s\n' 'project:'
-    printf '  name: '; yaml_quote "$name"; printf '\n'
-    if [ -n "$sources" ]; then
-      printf '%s\n' '  source-of-truth:'
-      printf '%s\n' "$sources" | while IFS="$(printf '\t')" read -r source_name source_path; do
-        printf '    %s: ' "$source_name"; yaml_quote "$source_path"; printf '\n'
+    printf '%s\n' 'commands:'
+    printf '  verify: '; yaml_quote "$verify"; printf '\n'
+    [ -z "$vcs_language" ] || printf '\n%s\n' 'vcs:'
+    case "$vcs_language" in
+      ko) printf '%s\n' '  commit:' "    subject-language: 'ko'" "    subject-ending: 'noun'" ;;
+      en) printf '%s\n' '  commit:' "    subject-language: 'en'" "    subject-ending: 'imperative'" ;;
+      mixed) printf '%s\n' '  commit: {}' ;;
+    esac
+    if [ -n "$vcs_model" ]; then
+      printf '%s\n' '  branch:'
+      printf '    model: '; yaml_quote "$vcs_model"; printf '\n'
+      printf '%s\n' '    roles:'
+      printf '%s\n' "$vcs_roles" | while IFS="$(printf '\t')" read -r role_name role_branch; do
+        printf '      - role: '; yaml_quote "$role_name"; printf '\n'
+        printf '        branch: '; yaml_quote "$role_branch"; printf '\n'
       done
-    else
-      printf '%s\n' '  source-of-truth: {}'
+      printf '%s\n' '    protected:'
+      printf '%s\n' "$vcs_roles" | while IFS="$(printf '\t')" read -r role_name role_branch; do
+        printf '      - '; yaml_quote "$role_branch"; printf '\n'
+      done
+      printf '%s\n' '  merge-request:'
+      printf '    target: '; yaml_quote "$(printf '%s\n' "$vcs_roles" | sed -n '1p' | cut -f 2)"; printf '\n'
     fi
-    printf '\n%s\n' 'commands:'
-    printf '  verify: '; yaml_quote "$verify"; printf '\n\n'
-    printf '%s\n' 'documentation:'
-    if [ -n "$policy" ]; then
-      printf '  policy: '; yaml_quote "$policy"; printf '\n'
-    fi
-    if [ -n "$architecture" ]; then
-      printf '  architecture: '; yaml_quote "$architecture"; printf '\n'
-    fi
+    [ -z "$generated$authoring_assign" ] || printf '\n%s\n' 'documentation:'
     if [ -n "$generated" ]; then
       printf '%s\n' '  generated:'
       printf '%s\n' "$generated" | while IFS="$(printf '\t')" read -r output command; do
         printf '    - output: '; yaml_quote "$output"; printf '\n'
         printf '      command: '; yaml_quote "$command"; printf '\n'
       done
-    else
-      printf '%s\n' '  generated: []'
     fi
-    if [ -n "$lifecycles" ]; then
-      printf '%s\n' '  lifecycle:'
-      printf '%s\n' "$lifecycles" | while IFS="$(printf '\t')" read -r lifecycle_name lifecycle_path lifecycle_statuses; do
-        printf '    %s:\n' "$lifecycle_name"
-        printf '      path: '; yaml_quote "$lifecycle_path"; printf '\n'
-        printf '      frozen-status: '; write_status_list "$lifecycle_statuses"; printf '\n'
-      done
-    else
-      printf '%s\n' '  lifecycle: {}'
-    fi
-    # authoring_assign 과 vcs_* 는 init 의 scope 에서 읽는다. 위치 인자가 이미 많다.
-    if [ -n "${authoring_assign:-}" ]; then
-      printf '%s\n' '  authoring:'
-      printf '%s\n' '    assign:'
+    if [ -n "$authoring_assign" ]; then
+      printf '%s\n' '  authoring:' '    assign:'
       printf '%s\n' "$authoring_assign" | while IFS="$(printf '\t')" read -r assign_path assign_type; do
-        [ -n "$assign_path" ] || continue
         printf '      - path: '; yaml_quote "$assign_path"; printf '\n'
         printf '        type: '; yaml_quote "$assign_type"; printf '\n'
       done
     fi
-    if [ -n "${vcs_language:-}" ]; then
-      printf '\n%s\n' 'vcs:'
-      printf '%s\n' '  commit:'
-      printf '    subject-language: '; yaml_quote "$vcs_language"; printf '\n'
-      case "$vcs_language" in ko) vcs_ending=noun ;; *) vcs_ending=imperative ;; esac
-      printf '    subject-ending: '; yaml_quote "$vcs_ending"; printf '\n'
-    fi
-    if [ -n "${vcs_model:-}" ]; then
-      printf '%s\n' '  branch:'
-      printf '    model: '; yaml_quote "$vcs_model"; printf '\n'
-      if [ -n "${vcs_roles:-}" ]; then
-        printf '%s\n' '    roles:'
-        printf '%s\n' "$vcs_roles" | while IFS="$(printf '\t')" read -r role_name role_branch; do
-          [ -n "$role_name" ] || continue
-          printf '      - role: '; yaml_quote "$role_name"; printf '\n'
-          printf '        branch: '; yaml_quote "$role_branch"; printf '\n'
-        done
-        printf '%s\n' '    protected:'
-        printf '%s\n' "$vcs_roles" | while IFS="$(printf '\t')" read -r role_name role_branch; do
-          [ -n "$role_branch" ] || continue
-          printf '      - '; yaml_quote "$role_branch"; printf '\n'
-        done
-        printf '%s\n' '  merge-request:'
-        printf '    target: '; yaml_quote "$(printf '%s\n' "$vcs_roles" | sed -n '1p' | cut -f 2)"; printf '\n'
-      fi
-    fi
   } >"$contract_dir/.engsys/project.yaml"
-}
-
-extract_generated_paths() {
-  awk -v requested=output -f "$system_root/lib/generated-documents.awk" "$1"
-}
-
-extract_generated_commands() {
-  awk -v requested=command -v platform="${2:-$(current_platform)}" \
-    -f "$system_root/lib/generated-documents.awk" "$1"
 }
 
 # Detection fills declarations a new project would otherwise type by hand. Every value it
@@ -299,34 +201,6 @@ detect_declarations() {
     verify=$(detect_verify_command "$dir")
     [ -z "$verify" ] || printf '%s\n' "detected verify command: $verify"
   fi
-  if [ -z "$sources" ]; then
-    for candidate in backend frontend infra src app server client migrations; do
-      [ -d "$dir/$candidate" ] || continue
-      sources="${sources}${sources:+
-}$candidate$(printf '\t')$candidate/"
-      printf '%s\n' "detected source-of-truth: $candidate -> $candidate/"
-    done
-  fi
-  if [ -z "$policy" ] && [ -f "$dir/docs/documentation-policy.md" ]; then
-    policy=docs/documentation-policy.md
-    printf '%s\n' "detected documentation policy: $policy"
-  fi
-  if [ -z "$architecture" ] && [ -f "$dir/docs/architecture/README.md" ]; then
-    architecture=docs/architecture/README.md
-    printf '%s\n' "detected current architecture: $architecture"
-  fi
-  if [ -z "$lifecycles" ]; then
-    if [ -d "$dir/docs/design" ]; then
-      lifecycles="${lifecycles}${lifecycles:+
-}design$(printf '\t')docs/design$(printf '\t')implemented"
-      printf '%s\n' 'detected lifecycle: design -> docs/design'
-    fi
-    if [ -d "$dir/docs/adr" ]; then
-      lifecycles="${lifecycles}${lifecycles:+
-}adr$(printf '\t')docs/adr$(printf '\t')accepted"
-      printf '%s\n' 'detected lifecycle: adr -> docs/adr'
-    fi
-  fi
   detect_authoring "$dir"
   detect_vcs "$dir"
 }
@@ -340,13 +214,16 @@ first_branch() {
 
 detect_vcs() {
   dir=$1
-  # 이미 쓰던 말을 따른다. 바이트로 찾으므로 locale 에 기대지 않는다.
-  vcs_language=en
-  if git -C "$dir" log -50 --format=%s 2>/dev/null \
-      | LC_ALL=C grep -q "$(printf '[\352-\355][\200-\277][\200-\277]')"; then
-    vcs_language=ko
-  fi
-  printf '%s\n' "detected commit subject language: $vcs_language"
+  # 이미 쓰던 말을 따른다. 섞어 쓰거나 아직 커밋이 없으면 적지 않는다. 적은 말이 아닌 커밋은 막히기 때문이다.
+  # 병합 커밋의 제목은 사람이 쓴 것이 아니다. 바이트로 찾으므로 locale 에 기대지 않는다.
+  vcs_language=$(git -C "$dir" log -50 --no-merges --format=%s 2>/dev/null \
+    | LC_ALL=C awk '
+        /[\352-\355][\200-\277][\200-\277]/ { korean++ }
+        END { print (korean * 5 >= NR * 4 && NR ? "ko" : korean * 5 <= NR && NR ? "en" : "mixed") }')
+  case "$vcs_language" in
+    mixed) printf '%s\n' 'no commit subject language declared: the history has no clear one' ;;
+    *) printf '%s\n' "detected commit subject language: $vcs_language" ;;
+  esac
   # 새 clone 에는 기본 branch 만 있고 나머지는 origin 아래에 있다. 첫 commit 전에는 그 commit 이 만들
   # 이름만 있다.
   branches=$(git -C "$dir" for-each-ref --format='%(refname:lstrip=2)' refs/heads
@@ -452,13 +329,8 @@ write_project_hook() {
 
 init() {
   project_dir=$(pwd)
-  name=
   verify=
-  sources=
-  policy=
-  architecture=
   generated=
-  lifecycles=
   authoring_assign=
   vcs_language=
   vcs_model=
@@ -473,38 +345,16 @@ init() {
       --detect) detect=true; shift ;;
       --dry-run) dry_run=true; shift ;;
       --hooks) hooks=true; shift ;;
-      --name) require_value "$@"; name=$2; shift 2 ;;
-      --verify) require_value "$@"; verify=$2; shift 2 ;;
-      --source)
-        require_value "$@"
-        source_name=${2%%=*}
-        source_path=${2#*=}
-        [ "$source_name" != "$source_path" ] && [ -n "$source_name" ] && [ -n "$source_path" ] \
-          || die "--source must be name=path"
-        case "$source_name" in *[!A-Za-z0-9_-]*) die "invalid source name: $source_name" ;; esac
-        require_relative_path "$source_path"
-        sources="${sources}${sources:+
-}$source_name$(printf '\t')$source_path"
-        shift 2
-        ;;
-      --policy) require_value "$@"; policy=$2; require_relative_path "$policy"; shift 2 ;;
-      --architecture) require_value "$@"; architecture=$2; require_relative_path "$architecture"; shift 2 ;;
+      --verify) require_value "$@"; require_one_line "$2"; verify=$2; shift 2 ;;
       --generated)
         [ "$#" -ge 3 ] || die "--generated requires an output path and command"
         require_relative_path "$2"
+        require_one_line "$2"
+        require_one_line "$3"
         [ -n "$3" ] || die "generated document command must not be empty"
         generated="${generated}${generated:+
 }$2$(printf '\t')$3"
         shift 3
-        ;;
-      --lifecycle)
-        [ "$#" -ge 4 ] || die "--lifecycle requires a name, path, and frozen statuses"
-        case "$2" in ''|*[!A-Za-z0-9_-]*) die "invalid lifecycle name: $2" ;; esac
-        require_relative_path "$3"
-        [ -n "$4" ] || die "lifecycle requires frozen statuses"
-        lifecycles="${lifecycles}${lifecycles:+
-}$2$(printf '\t')$3$(printf '\t')$4"
-        shift 4
         ;;
       -h|--help) usage; exit 0 ;;
       *) die "unknown init option: $1" ;;
@@ -521,13 +371,11 @@ init() {
   [ "$detect" = false ] || detect_declarations "$project_dir"
   [ -n "$verify" ] \
     || die "--verify is required; detection found no native verification command in $project_dir"
-  [ -n "$name" ] || name=$(basename "$project_dir")
 
   if [ "$dry_run" = true ]; then
     dry_root=$(mktemp -d)
     mkdir -p "$dry_root/.engsys"
-    write_project_contract "$dry_root" "$name" "$verify" "$sources" "$policy" \
-      "$architecture" "$generated" "$lifecycles"
+    write_project_contract "$dry_root"
     printf '\n%s\n' '--- .engsys/project.yaml (미리보기, 쓰지 않음) ---'
     cat "$dry_root/.engsys/project.yaml"
     printf '%s\n' '--- 끝 ---'
@@ -541,7 +389,7 @@ init() {
   fi
 
   mkdir -p "$project_dir/.engsys" "$project_dir/.claude/rules"
-  write_project_contract "$project_dir" "$name" "$verify" "$sources" "$policy" "$architecture" "$generated" "$lifecycles"
+  write_project_contract "$project_dir"
   write_lock "$project_dir/.engsys/lock.yaml"
 
   route="$project_dir/.claude/rules/engineering-system.md"
@@ -586,30 +434,6 @@ docs() {
   sh "$system_root/packages/docs-gov/bin/check-structure.sh" "$@"
 }
 
-# 선언한 block 이 파싱되지 않으면 검사는 조용히 0건으로 통과한다. 들여쓰기를 잘못 쓴 계약이
-# 그대로 gate 를 지나가는 것을 막기 위해, 선언했는데 내용이 없는 경우를 오류로 본다.
-contract_block() {
-  awk -v top="$1" -v want="$2" '
-    $0 == top ":" { in_top = 1; next }
-    /^[A-Za-z]/ { in_top = 0 }
-    in_top && $0 == "  " want ":" { in_block = 1; next }
-    in_top && /^  [a-z-]+:/ { in_block = 0 }
-    in_block { print }
-  ' "$3"
-}
-
-require_block_entries() {
-  block_contract=$1
-  block_top=$2
-  block_name=$3
-  block_pattern=$4
-  block_hint=$5
-  grep -q "^  $block_name:\$" "$block_contract" || return 0
-  contract_block "$block_top" "$block_name" "$block_contract" \
-    | grep -Eq "$block_pattern" \
-    || die "$block_top.$block_name is declared but no entry was read; $block_hint"
-}
-
 # 검사 대상이 전송할 commit 과 같은지 단언한다. commands.verify 와 generator 는 개발 환경
 # (untracked venv·node_modules)을 쓰므로 임의 commit 을 깨끗한 worktree 로 꺼내 돌릴 수 없다.
 # 그래서 실행하기 전에 tree 가 그 commit 인지 확인한다.
@@ -631,46 +455,16 @@ require_tree_is_commit() {
   printf '%s commit %s\n' "$tree_label" "$tree_commit"
 }
 
-# CRLF 로 checkout 된 계약은 값 끝에 CR 을 달고 온다. 그 상태의 오류는 원인을 가리키지 않으므로
-# 먼저 잡아서 무엇을 해야 하는지 말한다.
-require_unix_line_endings() {
-  [ -f "$1" ] || return 0
-  # CR 을 지운 결과가 원본과 같으면 CR 이 없었다는 뜻이다. grep 에 CR 을 넘기는 방법은 shell 마다
-  # 다르게 동작해 쓸 수 없다.
-  tr -d '\r' <"$1" | cmp -s - "$1" && return 0
-  die "$1 has CRLF line endings; the POSIX sh parsers read the carriage return as part of a value
-  편집기에서 위 파일의 줄바꿈을 LF 로 바꾸고 저장한 뒤 다시 실행한다.
-  파일 내용은 유지하고 줄바꿈만 변환한다. .gitattributes 적용 여부도 확인한다."
-}
-
-# engsys 가 읽지 않는 key 는 선언해도 아무 일도 하지 않는다. 오타와 없어진 기능을 여기서 잡는다.
-# 계약 형식의 정본은 schemas/ 다. 프로젝트에서는 dependency 없이 돌아야 해 두 단계까지만 본다.
-require_known_keys() {
-  if [ -z "$2" ]; then
-    declared_keys=$(sed -n 's/^\([A-Za-z][A-Za-z0-9_-]*\):.*$/\1/p' "$1")
-  else
-    declared_keys=$(sed -n "/^$2:/,/^[A-Za-z]/s/^  \([A-Za-z0-9_-]*\):.*\$/$2.\1/p" "$1")
-  fi
-  unknown_key=$(printf '%s\n' "$declared_keys" | grep -vxE "${2:+$2\.}($3)" | sed -n '1p')
-  [ -z "$unknown_key" ] || die "$1 has a key engsys does not read: $unknown_key
-  fix its name, or delete it if engsys no longer has that feature"
-}
-
 # 프로젝트의 명령을 실행하지 않고 판정할 수 있는 것을 모두 본다. lock 은 따로 본다. upgrade 가 새
 # revision 을 적기 전에 같은 판정을 먼저 해야 하기 때문이다.
 check_contract() {
-  contract="$1/.engsys/project.yaml"
-  if [ ! -f "$contract" ]; then
+  if [ ! -f "$1/.engsys/project.yaml" ]; then
     die "no Engineering System contract in $1
   this branch has not adopted the standard, or the adoption lives on another branch
   adopt it:  engsys init --project $1 --detect --hooks
   diagnose:  engsys doctor --project $1"
   fi
-  require_unix_line_endings "$contract"
-  # 값 뒤에 붙은 주석은 값의 일부로 읽히거나, 그 줄이 여는 block 을 통째로 놓치게 한다.
-  comment_line=$(sed "s/'[^']*'//g" "$contract" | grep -nE '^ *[^ #].* #' | sed -n '1s/:.*//p')
-  [ -z "$comment_line" ] \
-    || die "$contract has a comment after a value on line $comment_line; give the comment its own line"
+  contract=$(project_contract "$1") || exit 1
   [ -f "$1/.claude/rules/engineering-system.md" ] || die "missing .claude/rules/engineering-system.md"
   for leftover in generated-paths.txt hooks.txt reviews; do
     [ ! -e "$1/.engsys/$leftover" ] || die "engsys no longer reads .engsys/$leftover; delete it"
@@ -683,32 +477,13 @@ check_contract() {
   [ -z "$crlf_file" ] || die "a clone on Windows gets CRLF line endings in $crlf_file, and sh cannot run or read it
   add to .gitattributes: ${crlf_file%/*}/** text eol=lf"
 
-  require_known_keys "$contract" '' 'project|commands|documentation|vcs'
-  # 오타 난 변형은 아무 platform 에서도 실행되지 않는다. 조용히 무시하면 검사하지 않은 것을 통과시킨다.
-  require_known_keys "$contract" commands 'verify|verify-(macos|linux|windows)'
-  require_known_keys "$contract" documentation 'policy|architecture|generated|authoring|lifecycle'
-  require_known_keys "$contract" vcs 'commit|branch|merge-request|tracker'
-  require_block_entries "$contract" documentation authoring '^      - path:' \
-    'each assignment needs "      - path:" and "        type:" at that indentation'
-  require_block_entries "$contract" documentation lifecycle '^    [a-z0-9_-]+:' \
-    'each lifecycle needs "    <name>:" at that indentation'
-  require_block_entries "$contract" vcs branch '^    [a-z-]+:' \
-    'the branch block needs "    model:" at that indentation'
-  grep -Eq '^  name:[[:space:]]*[^[:space:]]' "$contract" || die "project contract has no project.name"
-  grep -Eq '^  verify:[[:space:]]*[^[:space:]]' "$contract" || die "project contract has no commands.verify"
-
-  generated_outputs=$(extract_generated_paths "$contract")
-  printf '%s\n' "$generated_outputs" | while IFS= read -r output; do
-    [ -z "$output" ] || require_relative_path "$output"
-  done
   vcs check-settings --project "$1"
-  vcs check-tracker --project "$1"
   # 등록이 사라져도 다른 검사는 모두 통과한다. 세션이 아니라 push 와 CI 에서 드러나야 한다.
-  if [ -n "$(contract_block vcs merge-request "$contract")" ] && ! session_gate_works "$1"; then
+  if contract_has "$contract" vcs.merge-request && ! session_gate_works "$1"; then
     die "vcs.merge-request is declared, but the Claude Code hook lets a request without a readable body through
   register it: $system_root/templates/project/.claude"
   fi
-  if grep -q '^  authoring:' "$contract"; then docs check --project "$1"; fi
+  if contract_has "$contract" documentation.authoring; then docs check --project "$1"; fi
 }
 
 check_lock() {
@@ -716,11 +491,8 @@ check_lock() {
   # 표준 저장소는 자기 working tree 로 자기를 판정한다. 고정할 revision 이 없다.
   [ "$1" != "$system_root" ] || return 0
   [ -f "$lock" ] || die "missing .engsys/lock.yaml; restore it from Git or run: engsys upgrade --apply"
-  require_unix_line_endings "$lock"
-  grep -Fxq 'lock-version: 1' "$lock" || die "lock has unsupported lock-version"
-  require_known_keys "$lock" '' 'lock-version|system'
-  grep -Eq '^  repository:[[:space:]]*[^[:space:]]' "$lock" || die "lock has no system repository"
-  [ -n "$(lock_revision "$lock")" ] || die "lock has no system revision"
+  locked=$(read_contract "$lock") || exit 1
+  follows_rules lock "$lock" "$locked" || exit 1
 }
 
 check() {
@@ -787,10 +559,12 @@ verify() {
     check --project "$project_dir"
   fi
 
-  contract="$project_dir/.engsys/project.yaml"
+  # 이 platform 의 변형이 있으면 그것을, 없으면 기본 선언을 쓴다. 고르는 주체는 계약이지 사람이 아니다.
+  contract=$(project_contract "$project_dir") || exit 1
   verify_platform=$(current_platform)
-  verify_key=$(project_verify_key "$contract" "$verify_platform")
-  verify_command=$(contract_command "$contract" "$verify_key")
+  verify_key="verify-$verify_platform"
+  contract_has "$contract" "commands.$verify_key" || verify_key=verify
+  verify_command=$(contract_values "$contract" "commands.$verify_key")
   printf '%s\n' "Running commands.$verify_key: $verify_command"
   verify_status=0
   run_declared_command "$project_dir" "$verify_command" || verify_status=$?
@@ -804,9 +578,9 @@ verify() {
     exit "$verify_status"
   fi
 
-  generated_commands=$(extract_generated_commands "$contract" "$verify_platform")
-  printf '%s\n' "$generated_commands" | while IFS= read -r generated_command; do
-    [ -n "$generated_command" ] || continue
+  contract_rows "$contract" documentation.generated command "command-$verify_platform" \
+    | while IFS="$(printf '\t')" read -r generated_command generated_variant; do
+    generated_command=${generated_variant:-$generated_command}
     printf '%s\n' "Running generated document check: $generated_command"
     run_declared_command "$project_dir" "$generated_command"
   done
@@ -827,7 +601,7 @@ upgrade() {
   project_dir=$(normalise_project_dir "$project_dir")
   lock="$project_dir/.engsys/lock.yaml"
   locked=none
-  [ ! -f "$lock" ] || locked=$(lock_revision "$lock")
+  [ ! -f "$lock" ] || locked=$(lock_revision "$lock" 2>/dev/null) || locked=unreadable
   printf '%s\n' "engsys for $project_dir: $locked -> $(system_revision)"
   # 새 revision 이 이 프로젝트를 받아들일 때만 lock 을 쓴다. 실패하면 되돌릴 것이 없다. hook 이 부르는
   # engsys 도 이 checkout 이어야 한다. lock 은 아직 옛 revision 을 가리킨다.
@@ -866,7 +640,7 @@ vcs() {
     check-merge-request) shift; sh "$vcs_bin/check-merge-request.sh" "$@" ;;
     merge-request-hook) shift; sh "$vcs_bin/merge-request-hook.sh" "$@" ;;
     base-branch|check-settings|settings) sh "$vcs_bin/branch-settings.sh" "$@" ;;
-    tracker|check-tracker) sh "$vcs_bin/tracker-settings.sh" "$@" ;;
+    tracker) shift; sh "$vcs_bin/tracker-settings.sh" "$@" ;;
     help|-h|--help) usage ;;
     *) die "unknown vcs action: $vcs_action" ;;
   esac

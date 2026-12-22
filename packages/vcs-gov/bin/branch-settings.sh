@@ -37,77 +37,23 @@ contract="$system_root/packages/vcs-gov/commit-contract.yaml"
 [ -f "$contract" ] || fail_usage "commit contract is missing: $contract"
 [ -d "$project" ] || fail_usage "project does not exist: $project"
 project=$(CDPATH= cd -- "$project" && pwd -P)
-declaration="$project/.engsys/project.yaml"
-[ -f "$declaration" ] || exit 0
-grep -q '^vcs:' "$declaration" || exit 0
+[ -f "$project/.engsys/project.yaml" ] || exit 0
 
+. "$system_root/lib/contract.sh"
+declared=$(project_contract "$project") || exit 2
+standard=$(read_contract "$contract") || exit 2
 work=$(mktemp -d)
 trap 'rm -rf "$work"' 0
 tab=$(printf '\t')
-unq='
-  function unq(text) {
-    gsub(/^[ \t]+|[ \t]+$/, "", text)
-    if (text ~ /^\047.*\047$/) { text = substr(text, 2, length(text) - 2); gsub(/\047\047/, "\047", text) }
-    return text
-  }'
 
-# 프로젝트 선언. roles 는 선언 순서가 승격 순서다.
-awk "$unq"'
-  /^vcs:$/ { in_vcs = 1; next }
-  /^[A-Za-z]/ { in_vcs = 0 }
-  in_vcs && /^  [a-z-]+:$/ { group = $0; sub(/^  /, "", group); sub(/:$/, "", group); field = ""; next }
-  in_vcs && /^    [a-z-]+:/ {
-    line = $0; sub(/^    /, "", line); position = index(line, ":")
-    field = substr(line, 1, position - 1); value = unq(substr(line, position + 1))
-    if (group == "branch" && field == "model" && value != "") print "model\t" value
-    if (group == "merge-request" && field == "target" && value != "") print "target\t" value
-    next
-  }
-  in_vcs && group == "branch" && field == "roles" && /^      - role:/ {
-    line = $0; sub(/^      - role:/, "", line); pending = unq(line); next
-  }
-  in_vcs && group == "branch" && field == "roles" && /^        branch:/ {
-    line = $0; sub(/^        branch:/, "", line)
-    print "role\t" pending "\t" unq(line); pending = ""; next
-  }
-  in_vcs && group == "branch" && field == "prefixes" && /^      [a-z-]+:/ {
-    line = $0; sub(/^      /, "", line); position = index(line, ":")
-    print "prefix\t" substr(line, 1, position - 1) "\t" unq(substr(line, position + 1)); next
-  }
-  in_vcs && group == "branch" && /^      - / {
-    value = $0; sub(/^      - /, "", value)
-    if (field == "protected") print "protected\t" unq(value)
-    if (field == "naming") print "naming\t" unq(value)
-    next
-  }
-' "$declaration" >"$work/declared"
-
-model=$(awk -F"$tab" '$1 == "model" { print $2; exit }' "$work/declared")
-target=$(awk -F"$tab" '$1 == "target" { print $2; exit }' "$work/declared")
-awk "$unq"'
-  /^branch-models:$/ { in_models = 1; next }
-  /^[a-z-]/ { in_models = 0 }
-  in_models && /^  - name:/ { line = $0; sub(/^  - name:[ \t]*/, "", line); name = unq(line); next }
-  in_models && /^    required-roles:/ {
-    line = $0; sub(/^    required-roles:[ \t]*\[/, "", line); sub(/\].*$/, "", line)
-    gsub(/[\047 ]/, "", line)
-    split(line, parts, ",")
-    for (index_part = 1; index_part <= length(parts); index_part++)
-      if (parts[index_part] != "") print name "\trequired\t" parts[index_part]
-    next
-  }
-  in_models && /^    extra-roles:/ {
-    line = $0; sub(/^    extra-roles:[ \t]*/, "", line); print name "\textra\t" unq(line); next
-  }
-' "$contract" >"$work/models"
-awk -F"$tab" -v want="$model" '$1 == want && $2 == "required" { print $3 }' "$work/models" \
-  >"$work/required"
-
-awk -F"$tab" '$1 == "role" { print $2 "\t" $3 }' "$work/declared" >"$work/roles"
-awk -F"$tab" '$1 == "prefix" { print $2 "\t" $3 }' "$work/declared" >"$work/prefixes"
+model=$(contract_values "$declared" vcs.branch.model)
+target=$(contract_values "$declared" vcs.merge-request.target)
+contract_rows "$declared" vcs.branch.roles role branch >"$work/roles"
+contract_pairs "$declared" vcs.branch.prefixes >"$work/prefixes"
+contract_values "$declared" 'vcs.branch.protected[]' >"$work/protected"
+contract_values "$standard" "branch-models.$model.required-roles[]" >"$work/required"
 # branch block 을 두지 않은 프로젝트는 branch 규약을 채택하지 않은 것이다. 판정하지 않는다.
 [ -n "$model" ] || [ -s "$work/roles" ] || [ -s "$work/prefixes" ] || exit 0
-awk -F"$tab" '$1 == "protected" { print $2 }' "$work/declared" >"$work/protected"
 
 role_branch() { awk -F"$tab" -v want="$1" '$1 == want { print $2; exit }' "$work/roles"; }
 first_branch() { sed -n '1p' "$work/roles" | cut -f2; }
@@ -145,16 +91,16 @@ report() { printf 'FAIL vcs.branch: %s\n' "$1" >&2; problems=$((problems + 1)); 
 
 if [ -z "$model" ]; then
   report 'vcs.branch.model 을 선언하지 않았다'
-elif ! grep -q "^$model	" "$work/models"; then
-  report "알 수 없는 model 이다: $model (선언된 것: $(cut -f1 "$work/models" | sort -u | tr '\n' ' '))"
+elif ! contract_has "$standard" "branch-models.$model"; then
+  report "알 수 없는 model 이다: $model (선언된 것: $(contract_pairs "$standard" branch-models \
+    | sed -n "s/\.description$tab.*//p" | tr '\n' ' '))"
 else
   while IFS= read -r required; do
     [ -n "$required" ] || continue
     [ -n "$(role_branch "$required")" ] \
       || report "model $model 은 $required 역할을 요구한다. vcs.branch.roles 에 branch 이름을 선언한다"
   done <"$work/required"
-  extra=$(awk -F"$tab" -v want="$model" '$1 == want && $2 == "extra" { print $3; exit }' "$work/models")
-  if [ "$extra" = rejected ]; then
+  if [ "$(contract_values "$standard" "branch-models.$model.extra-roles")" = rejected ]; then
     while IFS="$tab" read -r role_name role_value; do
       [ -n "$role_name" ] || continue
       grep -Fxq -- "$role_name" "$work/required" \

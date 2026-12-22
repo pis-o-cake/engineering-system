@@ -1,0 +1,59 @@
+# 프로젝트가 .engsys/project.yaml 에 쓸 수 있는 key 의 전부다. engsys check 가 이 파일로 판정하고,
+# 여기에 없는 key 는 오류다. 읽는 코드가 없는 key 는 여기에 두지 않는다.
+#
+#   [] 목록의 항목    * 프로젝트가 짓는 이름
+#   required 바로 위를 선언했으면 있어야 한다    =a|b 이 가운데 하나    path 저장소 안의 상대 경로
+
+commands                                    required
+# 이 명령이 통과하면 코드가 동작한다고 본다. OS 마다 다르면 그 OS 의 것을 더한다.
+commands.verify                             required
+commands.verify-macos
+commands.verify-linux
+commands.verify-windows
+
+vcs.commit.subject-language                 =ko|en
+vcs.commit.subject-ending                   =noun|imperative
+# 적으면 이 밖의 scope 를 거절한다.
+vcs.commit.scopes[]
+
+# model 마다 필요한 역할은 packages/vcs-gov/commit-contract.yaml 의 branch-models 에 있다.
+vcs.branch.model
+# 적은 순서가 승격 순서다.
+vcs.branch.roles[].role                     required
+vcs.branch.roles[].branch                   required
+vcs.branch.prefixes.*
+vcs.branch.protected[]
+# 적으면 이 밖의 이름을 push 에서 거절한다.
+vcs.branch.naming[]
+
+vcs.merge-request.target
+
+vcs.tracker.provider                        required =github|gitlab
+vcs.tracker.project                         required
+vcs.tracker.default-assignee
+vcs.tracker.labels.defect
+vcs.tracker.labels.task
+vcs.tracker.labels.decision
+vcs.tracker.labels.blocked
+vcs.tracker.labels.risk
+vcs.tracker.agent.search                    =allowed|ask
+vcs.tracker.agent.create                    =allowed|ask
+vcs.tracker.agent.comment                   =allowed|ask
+vcs.tracker.agent.close                     =allowed|ask
+# 위험을 받아들이고 기한을 약속하는 일은 사람이 한다.
+vcs.tracker.agent.accept-risk               =ask
+vcs.tracker.agent.commit-deadline           =ask
+
+documentation.authoring.assign[]            required
+documentation.authoring.assign[].path       required path
+# packages/docs-gov/document-types.yaml 의 types 가운데 하나다.
+documentation.authoring.assign[].type       required
+documentation.authoring.deferred[]          path
+documentation.authoring.exempt[]            path
+
+# 생성한 문서와, 그 문서가 최신인지 확인하는 명령이다.
+documentation.generated[].output            required path
+documentation.generated[].command           required
+documentation.generated[].command-macos
+documentation.generated[].command-linux
+documentation.generated[].command-windows
