@@ -104,6 +104,7 @@ if pre_push; then
   printf 'a non-checkout commit must not skip verification\n' >&2; exit 1
 fi
 grep -Fq 'the working tree is not' "$temporary/err"
+grep -Fq 'or check out that commit' "$temporary/err"
 
 # 여러 ref 를 한 번에 보내면 모두 판정한다. 틀린 commit 이 나중에 판정되도록 순서를 맞춘다.
 push_to() {
@@ -128,6 +129,18 @@ if push "$head" "$later"; then
   printf 'the second commit of a push was not judged\n' >&2; exit 1
 fi
 grep -Fq "the working tree is not $later" "$temporary/err"
+
+# 설명이 달린 tag 는 object 가 따로 있어도 같은 commit 이다. branch 와 함께 보내면 검사는 한 번이다.
+git -C "$project" tag -a -m 'release' v0 "$head"
+push "$head" "$(git -C "$project" rev-parse v0)"
+[ "$(grep -c 'Checking commit' "$temporary/out")" = 1 ] || {
+  printf 'one commit was not checked exactly once\n' >&2; cat "$temporary/out" >&2; exit 1
+}
+# commit 이 아닌 것은 볼 수 없다. 말없이 지나가지 않는다.
+if push "$(git -C "$project" rev-parse 'HEAD^{tree}')"; then
+  printf 'an object that is no commit was pushed\n' >&2; exit 1
+fi
+grep -Fq 'revision is not a commit' "$temporary/err"
 
 # 볼 commit 이 없으면 검사한 것처럼 끝내지 않고 그 사실을 말한다.
 push 0000000000000000000000000000000000000000
@@ -158,6 +171,60 @@ if push_to refs/heads/unnamed "$head"; then
   printf 'a branch outside the declared names was pushed\n' >&2; exit 1
 fi
 grep -Fq '선언한 이름 규칙에 맞지 않는다: unnamed' "$temporary/err"
+
+# 만들거나 고쳐 쓰는 명령은 commit 에 없는 내용으로 통과한다. 그 commit 을 받은 사람에게서는 실패한다.
+cp "$project/.engsys/project.yaml" "$temporary/contract"
+rewrites() {
+  sed "s|^  verify: .*|  verify: '$1'|" "$temporary/contract" >"$project/.engsys/project.yaml"
+  git -C "$project" commit -qam "build: $1"
+  verify || { cat "$temporary/err" >&2; exit 1; }
+  git -C "$project" checkout -q -- . && git -C "$project" clean -fdq
+  if verify --revision HEAD; then
+    printf 'a command that changed the tree judged the commit: %s\n' "$1" >&2; exit 1
+  fi
+  grep -Fq "may have judged other content than $(git -C "$project" rev-parse HEAD)" "$temporary/err"
+  grep -Fxq "  $2" "$temporary/err"
+  if grep -Fq 'engsys verify passed' "$temporary/out"; then exit 1; fi
+  git -C "$project" checkout -q -- . && git -C "$project" clean -fdq
+}
+rewrites 'echo fixed >value.txt' 'changed  value.txt'
+rewrites 'echo made >generated.txt' 'untracked  generated.txt'
+cp "$temporary/contract" "$project/.engsys/project.yaml"
+printf "documentation:\n  generated:\n    - output: 'api.txt'\n      command: 'echo new >api.txt'\n" >>"$project/.engsys/project.yaml"
+printf 'old\n' >"$project/api.txt"
+git -C "$project" add -A
+git -C "$project" commit -qm 'docs: 낡은 생성 문서'
+if verify --revision HEAD; then printf 'a rewritten document judged the commit\n' >&2; exit 1; fi
+grep -Fxq '  changed  api.txt' "$temporary/err"
+git -C "$project" checkout -q -- api.txt
+cp "$temporary/contract" "$project/.engsys/project.yaml"
+git -C "$project" commit -qam 'build: 계약 되돌림'
+
+# 프로젝트가 저장소의 하위 디렉토리여도 저장소 전체가 그 commit 이어야 한다. 명령은 밖의 파일도 읽는다.
+below="$project/services/api"
+mkdir -p "$below" "$project/shared"
+"$system_root/bin/engsys" init --project "$below" --verify 'test -f ../../shared/config' >/dev/null 2>&1
+git -C "$project" add -A
+git -C "$project" commit -qm 'build: 하위 프로젝트'
+printf 'x\n' >"$project/shared/config"
+if "$system_root/bin/engsys" verify --project "$below" --revision HEAD >"$temporary/out" 2>"$temporary/err"; then
+  printf 'a file outside the project hid the difference\n' >&2; exit 1
+fi
+grep -Fxq '  untracked  shared/config' "$temporary/err"
+rm -r "$project/shared"
+
+# Git 이 비교하지 못했으면 같다고 하지 않는다.
+git init -q "$temporary/vendor"
+git -C "$temporary/vendor" -c user.name=x -c user.email=x@example.test commit -q --allow-empty -m 'chore: vendor'
+git -C "$project" -c protocol.file.allow=always submodule --quiet add "$temporary/vendor" vendor
+git -C "$project" commit -qm 'build: submodule'
+cp "$project/vendor/.git" "$temporary/vendor-link"
+printf 'gitdir: %s/absent\n' "$temporary" >"$project/vendor/.git"
+if verify --revision HEAD; then printf 'a comparison that failed counted as equal\n' >&2; exit 1; fi
+grep -Fq 'Git could not compare the working tree with' "$temporary/err"
+cp "$temporary/vendor-link" "$project/vendor/.git"
+git -C "$project" status --porcelain | grep -q . && { git -C "$project" status >&2; exit 1; }
+other=$(git -C "$project" rev-parse HEAD^)
 
 # 자기 레포용 hook 도 native 검사를 시작하기 전에 전송 내용의 차이를 잡는다.
 mkdir -p "$project/bin"
