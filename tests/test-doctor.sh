@@ -2,6 +2,7 @@
 
 # doctor 는 활성화와 계약 상태를 진단한다. gate 는 등록 여부가 아니라 실제로 막는지로 판단한다.
 set -eu
+export ENGSYS_USE_CHECKOUT=1
 system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 temporary=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$temporary"' 0
@@ -33,9 +34,11 @@ grep -Fq 'project has not adopted Engineering System' "$temporary/result"
 grep -Fq 'engsys init --verify' "$temporary/result"
 grep -Fq '0 problem(s) to fix' "$temporary/result"
 
-# 계약이 없는 프로젝트에서 다른 명령을 먼저 부르면 doctor 와 init 으로 안내한다.
+# 계약이 없는 프로젝트에서 다른 명령을 먼저 부르면 doctor 와 init 으로 안내한다. 안내한 명령은 경로에
+# 빈칸이 있어도 그대로 붙여 넣어 실행할 수 있다.
+git init -q "$temporary/no contract"
 for command in check verify; do
-  if "$system_root/bin/engsys" "$command" --project "$project" >"$temporary/result" 2>&1; then
+  if "$system_root/bin/engsys" "$command" --project "$temporary/no contract" >"$temporary/result" 2>&1; then
     printf 'Unexpected success for %s without a contract\n' "$command" >&2
     exit 1
   fi
@@ -44,10 +47,14 @@ for command in check verify; do
     cat "$temporary/result" >&2
     exit 1
   }
-  grep -Fq 'engsys init' "$temporary/result" || {
-    printf '%s must name the command that adopts the standard\n' "$command" >&2
-    exit 1
-  }
+  for advice in "engsys init --project '$temporary/no contract' --detect --hooks" \
+      "engsys doctor --project '$temporary/no contract'"; do
+    grep -Fq "$advice" "$temporary/result" || {
+      printf '%s must say: %s\n' "$command" "$advice" >&2
+      cat "$temporary/result" >&2
+      exit 1
+    }
+  done
 done
 
 "$system_root/bin/engsys" init --project "$project" --verify true >/dev/null 2>&1
@@ -64,6 +71,11 @@ EOF
 expect_fail 'no commit hook' 'the commit hook let a message through that breaks the contract'
 grep -Fq 'no push hook runs engsys' "$temporary/result"
 grep -Fq "run: engsys setup --project $project" "$temporary/result"
+# 경로에 빈칸이 있어도 그대로 붙여 넣어 실행할 수 있다.
+cp -R "$project" "$temporary/two words"
+if "$system_root/bin/engsys" doctor --project "$temporary/two words" >"$temporary/result" 2>&1; then exit 1; fi
+grep -Fq "run: engsys setup --project '$temporary/two words'" "$temporary/result"
+rm -r "$temporary/two words"
 
 PATH="$system_root/bin:$PATH" "$system_root/bin/engsys" setup --project "$project" --yes >/dev/null
 run
@@ -111,6 +123,26 @@ for name in commit-msg pre-push; do
 done
 git -C "$project" config core.hooksPath .husky/_
 run
+# husky 가 만든 파일은 다음 설치 때 사라진다. 고칠 곳은 그것이 부르는 파일이다.
+rm "$project/.husky/pre-push"
+expect_fail 'husky without engsys' 'let .husky/pre-push run: engsys verify --push'
+git -C "$project" config --unset core.hooksPath
+# 이 컴퓨터의 모든 저장소가 부르는 자리에 두면, 계약이 없는 저장소의 push 도 막힌다.
+mkdir -p "$temporary/home/hooks"
+export GIT_CONFIG_GLOBAL="$temporary/home/gitconfig"
+git config --global core.hooksPath "$temporary/home/hooks"
+expect_fail 'hooks shared by every repository' \
+  "Git runs the hooks in $temporary/home/hooks for every repository; to run those of this project instead: git -C $project config core.hooksPath .githooks"
+# 이 저장소가 따로 정한 자리는 다른 저장소와 무관하다.
+git -C "$project" config core.hooksPath tools/hooks
+expect_fail 'hooks of this project alone' 'create tools/hooks/pre-push that runs: engsys verify --push'
+git -C "$project" config --unset core.hooksPath
+# 저장소마다 자기 것을 부르게 하는 공통 설정도 있다.
+git config --global core.hooksPath tools/hooks
+expect_fail 'hooks each repository has' 'create tools/hooks/pre-push that runs: engsys verify --push'
+git config --global core.hooksPath .githooks
+run
+unset GIT_CONFIG_GLOBAL
 git -C "$project" config core.hooksPath .githooks
 
 # 선언하지 않은 것은 검사하지 않는다. 등록된 hook 이 있다고 검사하는 것으로 보고하지 않는다.
@@ -132,6 +164,30 @@ settings["statusLine"] = {"type": "command", "command": "echo \"status\""}
 json.dump(settings, open(sys.argv[2], "w", encoding="utf-8"))
 PY
 run
+# 적힌 자리가 Bash 명령의 앞이 아니면 그 hook 은 돌지 않는다. matcher 는 hooks 의 뒤에 와도 된다.
+place() {
+  python3 - "$temporary/settings" "$project/.claude/settings.json" "$1" <<'PY'
+import json, sys
+settings = json.load(open(sys.argv[1], encoding="utf-8"))
+events = settings["hooks"]
+gate = events["PreToolUse"][0]
+other = {"matcher": "Edit", "hooks": [{"type": "command", "command": "echo \"{[]}\" merge-request"}]}
+exec(sys.argv[3])
+json.dump(settings, open(sys.argv[2], "w", encoding="utf-8"), indent=1)
+PY
+}
+for change in 'events["PostToolUse"] = events.pop("PreToolUse")' 'gate["matcher"] = "Edit|Ba"' \
+    'gate["matcher"] = "BashOutput"' 'gate["matcher"] = "Edit"; events["PreToolUse"].append({"matcher": "Bash", "hooks": []})' \
+    'settings["disableAllHooks"] = True' 'settings["other"] = settings.pop("hooks")'; do
+  place "$change"
+  expect_fail "a hook that never runs: $change" 'no Claude Code hook checks merge requests'
+done
+for change in 'del gate["matcher"]' 'gate["matcher"] = "*"' 'gate["matcher"] = "Edit|Bash"' \
+    'settings["disableAllHooks"] = False' 'gate["hooks"] = gate.pop("hooks"); gate["matcher"] = gate.pop("matcher")' \
+    'events["PreToolUse"].insert(0, other)' 'events["PostToolUse"] = [other]; events["PreToolUse"].append(other)'; do
+  place "$change"
+  run || { printf 'A hook that runs was not found: %s\n' "$change" >&2; cat "$temporary/result" >&2; exit 1; }
+done
 printf '{ "enabledPlugins": { "engsys@engineering-system": true } }\n' >"$project/.claude/settings.json"
 # doctor 는 부를 때만 본다. 등록이 사라진 것은 push 와 CI 가 부르는 check 에서도 드러나야 한다.
 if "$system_root/bin/engsys" check --project "$project" >"$temporary/result" 2>&1; then
@@ -149,7 +205,14 @@ if "$system_root/bin/engsys" check --project "$project" >"$temporary/result" 2>&
   printf 'check accepted a hook that a clone does not get\n' >&2; exit 1
 fi
 grep -Fq 'Git ignores .claude/hooks/merge-request.sh, so a clone does not get it' "$temporary/result"
+grep -Fxq '  change this rule, or add the file with git add -f: .gitignore:1:.claude/*' "$temporary/result"
 rm "$project/.gitignore"
+# 규칙이 저장소 밖에 있을 수도 있다. 어디인지 말하지 않으면 .gitignore 에서 찾게 된다.
+printf '.claude/\n' >"$temporary/ignored-everywhere"
+git -C "$project" config core.excludesFile "$temporary/ignored-everywhere"
+if "$system_root/bin/engsys" check --project "$project" >"$temporary/result" 2>&1; then exit 1; fi
+grep -Fq "git add -f: $temporary/ignored-everywhere:1:.claude/" "$temporary/result"
+git -C "$project" config --unset core.excludesFile
 
 # 없는 revision 은 팀원의 clone 에서 실제로 막히는 상태다.
 cp "$project/.engsys/lock.yaml" "$temporary/lock"

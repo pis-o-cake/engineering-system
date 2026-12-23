@@ -42,7 +42,7 @@ grep -Fq 'generated-verification' "$temporary/out"
 # checkout 이나 다른 프로젝트의 것으로 판정한다.
 cp "$contract" "$temporary/contract"
 sed "s/printf project-verification/env/" "$temporary/contract" >"$contract"
-(export ENGSYS_PINNED=1; engsys verify >"$temporary/out")
+(unset ENGSYS_CACHE_DIR; export ENGSYS_PINNED=1; engsys verify >"$temporary/out")
 grep -Fxq 'ENGSYS_USE_CHECKOUT=1' "$temporary/out" || fail 'the project command did not print its environment'
 if grep '^ENGSYS_' "$temporary/out" | grep -v '^ENGSYS_USE_CHECKOUT='; then
   fail 'an internal variable reached a project command'
@@ -52,6 +52,24 @@ cp "$temporary/contract" "$contract"
 if "$system_root/bin/engsys" init --project "$project" --verify 'printf ok' >/dev/null 2>&1; then
   fail 'init overwrote an existing contract'
 fi
+
+# clone 이 아니라 내려받은 표준에는 고정할 revision 이 없다. 반만 쓴 계약은 다른 명령이 끝내지 못한다.
+downloaded="$temporary/downloaded"
+mkdir -p "$downloaded" "$temporary/new"
+cp -R "$system_root/bin" "$system_root/lib" "$system_root/packages" "$system_root/templates" "$downloaded/"
+git -C "$temporary/new" init -q
+if "$downloaded/bin/engsys" init --project "$temporary/new" --verify true --hooks >"$temporary/out" 2>&1; then
+  fail 'init locked a revision that does not exist'
+fi
+grep -Fq 'clone github.com/pis-o-cake/engineering-system instead of downloading it' "$temporary/out" \
+  || fail 'init did not say how to get a revision'
+[ "$(ls -A "$temporary/new")" = .git ] || fail 'init left a part of a contract behind'
+
+# Git 이 거절한 이유를 숨기지 않는다. 주인이 다른 저장소는 CI container 에 흔하다.
+if GIT_TEST_ASSUME_DIFFERENT_OWNER=1 "$system_root/bin/engsys" check --project "$project" >"$temporary/out" 2>&1; then
+  fail 'check passed a repository Git refused to open'
+fi
+grep -Fq 'dubious ownership' "$temporary/out" || fail 'the reason Git gave is missing'
 
 # 지금은 읽지 않는 선언과 파일이 남아 있으면 무엇을 지울지 말하고 멈춘다. 남겨 두면 아직 검사하는
 # 것으로 읽힌다.

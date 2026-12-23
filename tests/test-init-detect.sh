@@ -2,6 +2,7 @@
 
 # 감지는 새 프로젝트가 손으로 적었을 선언만 채운다. 명시한 값이 언제나 이긴다.
 set -eu
+export ENGSYS_USE_CHECKOUT=1
 system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 temporary=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$temporary"' 0

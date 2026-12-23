@@ -2,6 +2,7 @@
 
 # 선언한 생성 문서의 명령은 하나도 빠짐없이 돈다. 앞의 명령이 무엇을 하든, 어떤 순서로 적든 같다.
 set -eu
+export ENGSYS_USE_CHECKOUT=1
 system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 project=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$project"' 0

@@ -71,7 +71,7 @@ grep -Fq 'line 5: a comment after a value' "$temporary/err" || fail 'doctor did 
 # 다른 저장소의 요청은 그 저장소가 잠근 revision 이 판정한다. 여기서 읽지 못한다고 대신 막지 않는다.
 printf '## 요약\n\nx\n\n## 변경 사항\n\n- x\n\n## 검증\n\n- x\n\n## 영향 및 후속 작업\n\n없음\n' >"$temporary/body.md"
 request() {
-  printf '{"cwd":"%s","tool_input":{"command":"gh pr create --body-file %s"}}' "$project" "$1" >"$temporary/request"
+  printf '{"cwd":"%s","tool_input":{"command":"gh pr create --title \\"fix: x\\" --body-file %s"}}' "$project" "$1" >"$temporary/request"
   (export ENGSYS_PINNED=1; run vcs merge-request-hook) <"$temporary/request"
 }
 request "$temporary/body.md"
@@ -123,11 +123,41 @@ mv "$cached/.git" "$temporary/cache-git"
 printf 'not a worktree link\n' >"$cached/.git"
 if run check --project "$project"; then fail 'an unreadable cache must fail the check'; fi
 grep -Fq 'could not read the cached revision' "$temporary/err" || fail 'the unreadable path was not reported'
+grep -Fq 'engsys unpacks it again when that directory is gone' "$temporary/err" || fail 'the way out is missing'
 if grep -Fq 'cached revision is invalid' "$temporary/err"; then
   fail 'an unreadable path must not be reported as a wrong revision'
 fi
 mv -f "$temporary/cache-git" "$cached/.git"
 git -C "$system_root" checkout -q -- bin/engsys
+
+# 표준의 clone 을 옮기거나 지우고 다시 받으면 풀어 둔 것이 없는 자리를 가리킨다. 아무도 고치지 않았으므로 다시
+# 꺼낸다. 그러지 않으면 모든 commit 과 push 가 막힌다.
+printf '\n# someone changed the checkout\n' >>"$system_root/bin/engsys"
+for way in moved cloned; do
+  run vcs --help --project "$project" || fail "the locked revision did not answer before the clone was $way"
+  # Git 의 설정에 따라 상대 경로로 이어 둘 수도 있다. 살아 있으면 그대로 쓴다.
+  kept=$(sed -n 's/^gitdir: //p' "$cached/.git")
+  printf 'gitdir: ../../..%s\n' "${kept#"$temporary"}" >"$cached/.git"
+  touch "$cached/kept"
+  run vcs --help --project "$project"
+  [ -e "$cached/kept" ] || fail 'a cached revision that works was unpacked again'
+  [ "$way" = moved ] || git clone -q "$system_root" "$temporary/second"
+  [ "$way" = cloned ] || cp -R "$system_root" "$temporary/second"
+  mv "$system_root" "$temporary/gone-$way"
+  mv "$temporary/second" "$system_root.$way"
+  system_root="$system_root.$way"
+  printf '\n# edited\n' >>"$system_root/bin/engsys"
+  run check --project "$project" || fail "every command stopped after the clone was $way"
+  [ ! -e "$cached/kept" ] || fail 'the old copy was kept'
+done
+git -C "$system_root" checkout -q -- bin/engsys
+
+# lock 의 값은 디렉토리 이름이 된다. 다른 자리를 가리키는 값은 revision 이 아니다.
+for wrong in .. .git; do
+  pin "$wrong"
+  if run check --project "$project"; then fail "a lock that names $wrong passed"; fi
+  grep -Fq "unsupported lock revision: $wrong" "$temporary/err" || fail "the lock value $wrong was not refused"
+done
 
 # 받을 수 없는 revision 은 일반 검사에서도 실패한다. 네트워크에 의존하지 않는다.
 pin 0000000000000000000000000000000000000000

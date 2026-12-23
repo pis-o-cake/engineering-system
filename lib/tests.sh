@@ -113,7 +113,7 @@ check_tests() {
 # verify 는 report 를 지우고 시작한다. commit 된 파일이면 지울 수 없고, clone 에 옛 결과가 있다.
 check_report_path() {
   [ ! -d "$1/$3" ] || die "the report of tests.$2 is a directory: $3; a report is one file"
-  [ -z "$(git --literal-pathspecs -C "$1" ls-files -- "$3")" ] || die "Git tracks the report of tests.$2; run: git rm --cached $3"
+  [ -z "$(git --literal-pathspecs -C "$1" ls-files -- "$3")" ] || die "Git tracks the report of tests.$2; run: git rm --cached $(shell_quote "$3")"
   tests_ignored=0
   git -C "$1" check-ignore -q "$3" || tests_ignored=$?
   [ "$tests_ignored" -ne 1 ] || die "Git does not ignore the report of tests.$2; add $3 to .gitignore"

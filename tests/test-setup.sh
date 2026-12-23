@@ -6,6 +6,9 @@ export ENGSYS_USE_CHECKOUT=1
 system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 temporary=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$temporary"' 0
+# setup 은 실행 기록을 여기에 남긴다.
+TMPDIR=$temporary
+export TMPDIR
 # doctor 는 활성화한 개발자를 전제한다. fixture 도 launcher 를 PATH 에 두어
 # 개발자가 install.sh 를 돌렸는지에 결과가 달라지지 않게 한다.
 PATH="$system_root/bin:$PATH"
@@ -88,19 +91,39 @@ fi
 grep -Fq '대상이 표준 저장소 자신이다' "$temporary/out"
 
 # 실패하면 어디서 멈췄는지와 다음에 무엇을 할지 남긴다. 한 줄만 찍고 끝나지 않는다.
-mkdir -p "$temporary/notgit"
-if "$system_root/bin/engsys" setup --project "$temporary/notgit" --yes \
+mkdir -p "$temporary/not git"
+if "$system_root/bin/engsys" setup --project "$temporary/not git" --yes \
     >"$temporary/out" 2>&1; then
   printf 'setup must fail for a directory that is not a Git worktree\n' >&2
   exit 1
 fi
 grep -Fq '멈춘 곳: [4] 대상 프로젝트' "$temporary/out"
-grep -Fq '지금 상태 보기 : engsys doctor' "$temporary/out"
-grep -Fq '다시 실행      : engsys setup' "$temporary/out"
+grep -Fq "지금 상태 보기 : engsys doctor --project '$temporary/not git'" "$temporary/out"
+grep -Fq "다시 실행      : engsys setup --project '$temporary/not git'" "$temporary/out"
 log=$(sed -n 's/.*전체 기록      : //p' "$temporary/out" | sed -n '1p')
 [ -s "$log" ] || { printf 'setup must leave a transcript at %s\n' "$log" >&2; exit 1; }
 grep -Fq '[1] 전제 도구' "$log"
 rm -f "$log"
+
+# 저장소의 맨 위가 아니면 Git 이 그 hook 을 부르지 않는다. 채택한 것처럼 끝내지 않고 아무것도 쓰지 않는다.
+below() {
+  if "$system_root/bin/engsys" "$@" --project "$project/backend" >"$temporary/out" 2>&1; then
+    printf 'a project below the top folder of its repository was adopted: %s\n' "$*" >&2
+    exit 1
+  fi
+  grep -Fq "Git runs no hook in $project/backend" "$temporary/out"
+  grep -Fq "adopt the standard in $project" "$temporary/out"
+}
+below setup --yes
+below init --verify true --hooks
+[ -z "$(ls -A "$project/backend")" ]
+# hook 을 스스로 부르는 저장소는 그 아래의 프로젝트도 판정할 수 있다. 그 계약이 있어도 등록할 hook 은 없다.
+"$system_root/bin/engsys" init --project "$project/backend" --verify true >/dev/null
+git -C "$project" config --unset core.hooksPath
+below setup --yes
+! git -C "$project" config --get core.hooksPath
+git -C "$project" config core.hooksPath .githooks
+rm -r "$project/backend"
 
 # 마지막 진단에서 남은 문제가 있으면 성공으로 끝내지 않는다.
 sed "s/^\\( *\\)revision: .*/\\1revision: '0000000000000000000000000000000000000000'/" \
