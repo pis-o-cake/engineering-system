@@ -1,7 +1,8 @@
 ---
 type: design-proposal
-status: draft
+status: superseded
 scope: unresolved-item-linking
+superseded-by: ../adr/0024-the-project-declares-its-tracker-and-agent-permissions.md
 ---
 
 # Proposal for linking unresolved items
@@ -11,10 +12,11 @@ condition, and the documentation does not track that state a second time. The st
 linking rules and the form of the closing condition; the project owns the choice of tracker and the
 progress of each item.
 
-This document is an adoption proposal. The linking rules and the permission declaration were
-implemented in
-[ADR 0024](../adr/0024-the-project-declares-its-tracker-and-agent-permissions.md). Whether to keep
-them is decided after running one case of each of three different kinds.
+This proposal is superseded. The linking rules and the permission declaration became
+[ADR 0024](../adr/0024-the-project-declares-its-tracker-and-agent-permissions.md). The review receipts,
+the skill and the plugin it mentions were removed by
+[ADR 0027](../adr/0027-engsys-is-a-checker-and-nothing-else-ships-with-it.md). The rest of the text is
+the proposal as it was written.
 
 ## Proposal summary
 

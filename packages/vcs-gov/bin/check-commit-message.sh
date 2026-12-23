@@ -9,25 +9,28 @@ fail_usage() { printf 'engsys vcs: %s\n' "$*" >&2; exit 2; }
 usage() {
   cat <<'EOF'
 Usage:
-  engsys vcs check-message <file> [--project <directory>]
+  engsys vcs check-message <file> [--project <directory>] [--title]
 
 <file> is a commit message file, as a commit-msg hook receives it. A project that declares no
-vcs.commit is not checked.
+vcs.commit is not checked. --title says that it holds the title of a merge request, which has the
+same form in every project and is never written by Git.
 EOF
 }
 
 message=
+is_title=false
 project=$(pwd)
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --project) [ "$#" -ge 2 ] || fail_usage '--project requires a value'; project=$2; shift 2 ;;
+    --title) is_title=true; shift ;;
     -h|--help) usage; exit 0 ;;
     -*) fail_usage "unknown option: $1" ;;
     *) [ -z "$message" ] || fail_usage 'check-message takes one file'; message=$1; shift ;;
   esac
 done
 [ -n "$message" ] || fail_usage 'check-message needs a commit message file'
-[ -f "$message" ] || exit 0
+[ -f "$message" ] || fail_usage "commit message file does not exist: $message"
 
 system_root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 contract="$system_root/packages/vcs-gov/commit-contract.yaml"
@@ -38,7 +41,7 @@ project=$(CDPATH= cd -- "$project" && pwd -P)
 
 . "$system_root/lib/contract.sh"
 declared=$(project_contract "$project") || exit 2
-contract_has "$declared" vcs.commit || exit 0
+[ "$is_title" = true ] || contract_has "$declared" vcs.commit || exit 0
 standard=$(read_contract "$contract") || exit 2
 
 work=$(mktemp -d)
@@ -48,10 +51,16 @@ trap 'exit 130' 2
 trap 'exit 143' 15
 tab=$(printf '\t')
 
-# 주석과 빈 줄을 뺀 첫 줄이 헤더다.
-header=$(grep -v '^#' "$message" | sed '/^[[:space:]]*$/d' | sed -n '1p')
+# Git 은 이 검사가 끝난 뒤에 주석, 앞의 빈 줄, 줄 끝의 공백과 CR 을 지운다. commit -v 가 붙이는 diff 도 글이 아니다.
+LC_ALL=C awk '/^# -* >8 -*/ { exit } /^#/ { next } { sub(/[ \t\r]+$/, "") } $0 != "" { text = 1 } text' \
+  "$message" >"$work/message"
+header=$(sed -n '1p' "$work/message")
+# 편집기를 열지 않은 commit 은 # 줄도 글로 남긴다. 빈 메시지로 commit 을 그만둘 때는 첫 줄이 비어 있다.
+[ -n "$header" ] || header=$(sed -n '1p' "$message")
 [ -n "$header" ] || exit 0
-contract_values "$standard" 'commit.skip-headers[]' >"$work/skip"
+# 제목은 Git 이 쓰지 않으므로 빼 줄 것이 없다.
+: >"$work/skip"
+[ "$is_title" = true ] || contract_values "$standard" 'commit.skip-headers[]' >"$work/skip"
 while IFS= read -r prefix; do
   [ -n "$prefix" ] || continue
   case "$header" in "$prefix"*) exit 0 ;; esac
@@ -74,13 +83,15 @@ reject() {
   exit 1
 }
 
-printf '%s' "$header" | grep -Eq "^($(printf '%s\n' "$types" | paste -sd '|' -))(\([a-z0-9-]+\))?!?: .+" \
-  || reject "헤더가 <type>(<scope>): <subject> 형식이 아니다"
-
 # 선언한 scope 목록이 있으면 그 안에서만 쓴다. 빈 목록이면 scope 를 쓰지 않는다. 새 scope 는 선언에 추가한다.
+scope_form='[a-z0-9-]+'
+! contract_has "$declared" vcs.commit.scopes || scope_form='[^()]+'
+printf '%s' "$header" | grep -Eq "^($(printf '%s\n' "$types" | paste -sd '|' -))(\($scope_form\))?!?: .+" \
+  || reject "헤더가 <type>(<scope>): <subject> 형식이 아니다"
 if contract_has "$declared" vcs.commit.scopes; then
-  case "$header" in
-    *'('*')'*)
+  # subject 에 쓴 괄호는 scope 가 아니다.
+  case "${header%%: *}" in
+    *'('*)
       used=${header#*\(}
       used=${used%%\)*}
       grep -Fxq -- "$used" "$work/scopes" || reject "선언하지 않은 scope 다: $used"
@@ -114,14 +125,14 @@ done <"$work/endings"
 contract_values "$standard" 'commit.forbidden-trailers[]' >"$work/trailers"
 while IFS= read -r trailer; do
   [ -n "$trailer" ] || continue
-  if grep -qi "^$trailer:" "$message"; then
+  if grep -qi "^$trailer:" "$work/message"; then
     reject "$trailer 는 넣지 않는다"
   fi
 done <"$work/trailers"
 
 # 헤더 다음 줄이 비어 있지 않으면 git log --oneline 이 body 첫 줄까지 제목으로 읽는다.
 if [ "$(contract_values "$standard" commit.blank-line-after-header)" = true ]; then
-  second=$(grep -v '^#' "$message" | sed -n '2p')
+  second=$(sed -n '2p' "$work/message")
   [ -z "$second" ] || reject '헤더와 body 사이에 빈 줄이 필요하다'
 fi
 

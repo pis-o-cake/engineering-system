@@ -2,6 +2,7 @@
 
 # 계약은 시스템이, 값은 프로젝트가 갖는다. 기계가 판정할 수 있는 것만 막고 나머지는 알린다.
 set -eu
+export ENGSYS_USE_CHECKOUT=1
 system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 temporary=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$temporary"' 0
@@ -71,6 +72,11 @@ reject 'feature(chat): 알 수 없는 type
 ' '형식이 아니다'
 reject 'fix(billing): 선언하지 않은 scope
 ' '선언하지 않은 scope 다: billing'
+# subject 에 쓴 괄호는 scope 가 아니다.
+accept 'fix: 재시도 반복 제거 (2회차)
+'
+accept 'docs(chat): setup() 설명 추가
+'
 
 # subject 길이는 글자 수로 센다. 한글을 바이트로 세면 정상 메시지가 3배로 계산된다.
 accept 'docs(chat): 마흔아홉 글자가 넘지 않는 한국어 제목을 여기에 적어 확인
@@ -95,8 +101,30 @@ reject 'fix(chat): 렌더링 누락 수정
 붙어 있는 body 첫 줄
 ' '빈 줄이 필요하다'
 
+# Git 은 검사가 끝난 뒤에 글을 다듬는다. 다듬으면 같은 글인 것은 판정도 같다.
+accept "$(printf '\n  \nfix(chat): 렌더링 누락 수정  \r\n \r\n본문\r')
+"
+reject "$(printf '\nfix(chat): 렌더링 누락을 수정한다\r')
+" '명사형'
+accept 'fix(chat): 렌더링 누락 수정
+# ------------------------ >8 ------------------------
+# Do not modify or remove the line above.
+diff --git a/x b/x
+'
+# 편집기를 열지 않은 commit 은 # 줄을 글로 남긴다. 그 줄뿐이면 그것이 헤더다.
+reject '#12 렌더링 누락 수정
+' '형식이 아니다'
+accept '
+# Please enter the commit message for your changes.
+'
+if "$system_root/bin/engsys" vcs check-message "$temporary/absent" --project "$project" >/dev/null 2>&1; then
+  printf 'A message file that does not exist passed\n' >&2; exit 1
+fi
+
 # git 이 문안을 정하거나 rebase 가 흡수하는 메시지는 대상이 아니다.
 accept 'Merge branch develop into main
+'
+accept 'Reapply "fix(chat): 렌더링 누락 수정"
 '
 accept 'fixup! fix(chat): 렌더링 누락 수정
 '
@@ -132,6 +160,17 @@ accept 'fix(chat): 렌더링 누락을 수정한다
 declare_commit "    subject-language: 'ko'\n"
 accept "docs(chat): $(printf '\341\204\200\341\205\241\341\204\202\341\205\241')
 "
+# 선언한 이름은 그대로 쓸 수 있다. 선언하지 않은 프로젝트에서는 소문자와 숫자와 - 만이다.
+{ cat "$temporary/contract"; printf "vcs:\n  commit:\n    scopes: ['web_app', 'UI']\n"; } >"$project/.engsys/project.yaml"
+accept 'fix(web_app): 렌더링 누락 수정
+'
+accept 'fix(UI): 렌더링 누락 수정
+'
+reject 'fix(ui): 렌더링 누락 수정
+' '선언하지 않은 scope 다: ui'
+{ cat "$temporary/contract"; printf "vcs:\n  commit:\n    subject-language: 'ko'\n"; } >"$project/.engsys/project.yaml"
+reject 'fix(UI): 렌더링 누락 수정
+' '형식이 아니다'
 # 빈 목록은 선언하지 않은 것이 아니라 쓸 수 있는 것이 없다는 선언이다.
 { cat "$temporary/contract"; printf 'vcs:\n  commit:\n    scopes: []\n  branch:\n    naming: []\n'; } \
   >"$project/.engsys/project.yaml"

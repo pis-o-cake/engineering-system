@@ -51,11 +51,14 @@ contract_has "$standard" "types.$type_name" || fail "unknown document type: $typ
 if [ -z "$destination" ] && [ -f "$project/.engsys/project.yaml" ]; then
   declared=$(project_contract "$project") || exit 2
   destination=$(contract_rows "$declared" documentation.authoring.assign type path \
-    | awk -F '\t' -v want="$type_name" '$1 == want && $2 !~ /[*?]/ && !found++ { print $2 }')
+    | awk -F '\t' -v want="$type_name" '$1 == want && $2 !~ /[*?]|\.(md|html)$/ && !found++ { print $2 }')
 fi
 [ -n "$destination" ] \
-  || fail "no path is assigned to $type_name; pass --path or add the assignment to the contract"
-case "$destination" in /*|..|../*|*/../*|*/..) fail "path must be project-relative: $destination" ;; esac
+  || fail "no directory is assigned to $type_name; pass --path or add the assignment to the contract"
+case "$destination" in
+  /*|..|../*|*/../*|*/..) fail "path must be project-relative: $destination" ;;
+  *.md|*.html) fail "--path takes the directory of the new document: $destination" ;;
+esac
 mkdir -p "$project/$destination"
 
 case "$(contract_values "$standard" "types.$type_name.filename")" in
@@ -99,4 +102,4 @@ status=$(contract_values "$standard" "types.$type_name.statuses[]" | sed -n '1p'
 printf 'Created %s/%s\n' "$destination" "$name"
 printf '  독자: %s\n' "$(contract_values "$standard" "types.$type_name.readers")"
 printf '  답할 질문: %s\n' "$(contract_values "$standard" "types.$type_name.question")"
-printf '  이 뼈대는 아직 구조 검사를 통과하지 않는다. 절을 채운 뒤 engsys docs check 로 확인한다.\n'
+printf '  이 뼈대는 아직 구조 검사를 통과하지 않는다. 질문에 답하고 절을 채운 뒤 engsys docs check 로 확인한다.\n'

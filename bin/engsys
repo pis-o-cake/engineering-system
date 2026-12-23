@@ -47,11 +47,11 @@ Usage:
   engsys verify [--project <directory>] [--revision <commit> | --push | --group <name>]
   engsys upgrade [--project <directory>] [--apply]
   engsys docs check [--project <directory>] [--path <document>]
-  engsys docs new --type <type> <slug> [--project <directory>] [--path <directory>]
+  engsys docs new --type <type> <slug> [--title <text>] [--project <directory>] [--path <directory>]
   engsys vcs check-message <file> [--project <directory>]
   engsys vcs check-branch [--project <directory>] [--branch <name>]
   engsys vcs check-merge-request [<file>] [--title <text>] [--project <directory>]
-  engsys vcs merge-request-hook
+  engsys vcs merge-request-hook [--project <directory>]
   engsys vcs <base-branch|check-settings|settings> [--project <directory>] [--branch <name>]
   engsys vcs tracker [--project <directory>]
   engsys shellenv
@@ -63,7 +63,8 @@ Usage:
 
 Environment:
   ENGSYS_USE_CHECKOUT=1       Judge with this checkout instead of the locked revision
-  ENGSYS_CACHE_DIR <path>     Where locked revisions are unpacked
+  ENGSYS_CACHE_DIR <path>     Where locked revisions are unpacked (default: engineering-system in
+                              XDG_CACHE_HOME or ~/.cache)
 
 Options for init:
   --project <directory>       Target Git worktree (default: current directory)
@@ -90,9 +91,18 @@ normalise_project_dir() {
   (CDPATH= cd -- "$1" && pwd -P)
 }
 
+# Git 이 거절한 이유를 그대로 보인다. CI container 처럼 저장소의 주인이 다른 곳도 여기서 멈춘다.
 require_worktree() {
-  git -C "$1" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
-    || die "target is not a Git worktree: $1"
+  worktree_answer=$(git -C "$1" rev-parse --is-inside-work-tree 2>&1) \
+    || die "target is not a Git worktree: $1
+  $worktree_answer"
+}
+
+# Git 은 저장소의 맨 위에 있는 hook 만 부른다. 그 아래의 프로젝트에 두면 등록은 되고 아무것도 돌지 않는다.
+require_top_folder() {
+  [ -z "$(git -C "$1" rev-parse --show-prefix)" ] \
+    || die "Git runs no hook in $1, because it is below the top folder of its repository
+  adopt the standard in $(git -C "$1" rev-parse --show-toplevel)"
 }
 
 require_relative_path() {
@@ -376,10 +386,13 @@ init() {
 
   project_dir=$(normalise_project_dir "$project_dir")
   require_worktree "$project_dir"
+  [ "$hooks" = false ] || require_top_folder "$project_dir"
 
   if [ -e "$project_dir/.engsys/project.yaml" ] || [ -e "$project_dir/.engsys/lock.yaml" ]; then
     die "project contract already exists; inspect it and use engsys upgrade instead"
   fi
+  # 계약을 쓴 뒤에 lock 에서 멈추면 어느 명령도 끝내지 못하는 프로젝트가 남는다.
+  require_system_revision
 
   [ "$detect" = false ] || detect_declarations "$project_dir"
   [ -n "$verify" ] \
@@ -420,12 +433,11 @@ init() {
 
 docs() {
   project_dir=$(pwd)
-  docs_action=${1:-check}
-  action=$docs_action
-  case "$action" in
+  docs_action=$1
+  case "$docs_action" in
     check|new) shift ;;
     -h|--help) usage; exit 0 ;;
-    *) die "unknown docs action: $action" ;;
+    *) die "unknown docs action: $docs_action" ;;
   esac
   if [ "$docs_action" = new ]; then
     sh "$system_root/packages/docs-gov/bin/new-document.sh" "$@"
@@ -449,30 +461,28 @@ docs() {
 
 # 검사 대상이 전송할 commit 과 같은지 단언한다. commands.verify 와 generator 는 개발 환경
 # (untracked venv·node_modules)을 쓰므로 임의 commit 을 깨끗한 worktree 로 꺼내 돌릴 수 없다.
-# 그래서 실행하기 전에 tree 가 그 commit 인지 확인한다.
+# 그래서 실행하기 전과 뒤에 tree 가 그 commit 인지 확인한다.
+#   require_tree_is_commit <프로젝트> <commit> <다를 때의 말> <고칠 방법>
 require_tree_is_commit() {
-  tree_project=$1
-  tree_revision=$2
-  tree_label=$3
-  require_worktree "$tree_project"
-  tree_commit=$(git -C "$tree_project" rev-parse --verify "$tree_revision^{commit}" 2>/dev/null) \
-    || die "revision is not a commit: $tree_revision"
-  tree_differs=$(git -C "$tree_project" diff --name-only "$tree_commit" -- | sed -n '1,5p')
-  tree_extra=$(git -C "$tree_project" ls-files --others --exclude-standard | sed -n '1,5p')
-  if [ -n "$tree_differs$tree_extra" ]; then
-    printf '%s\n' "engsys: the working tree is not $tree_commit; these checks would judge other content" >&2
-    [ -z "$tree_differs" ] || printf '%s\n' "$tree_differs" | sed 's/^/  changed  /' >&2
-    [ -z "$tree_extra" ] || printf '%s\n' "$tree_extra" | sed 's/^/  untracked  /' >&2
-    die 'commit or stash the difference, or run without --revision'
-  fi
-  printf '%s commit %s\n' "$tree_label" "$tree_commit"
+  # 명령은 프로젝트 밖의 파일도 읽는다. 하위 디렉토리의 프로젝트여도 저장소 전체를 본다.
+  tree_top=$(git -C "$1" rev-parse --show-toplevel) || exit 1
+  tree_commit=$(git -C "$tree_top" rev-parse --verify "$2^{commit}" 2>/dev/null) \
+    || die "revision is not a commit: $2"
+  tree_differs=$(git -C "$tree_top" diff --name-only "$tree_commit" --) \
+    && tree_extra=$(git -C "$tree_top" ls-files --others --exclude-standard) \
+    || die "Git could not compare the working tree with $tree_commit"
+  [ -n "$tree_differs$tree_extra" ] || return 0
+  printf '%s\n' "engsys: $3 $tree_commit" >&2
+  [ -z "$tree_differs" ] || printf '%s\n' "$tree_differs" | sed -n '1,5s/^/  changed  /p' >&2
+  [ -z "$tree_extra" ] || printf '%s\n' "$tree_extra" | sed -n '1,5s/^/  untracked  /p' >&2
+  die "$4"
 }
 
 require_contract() {
   [ -f "$1/.engsys/project.yaml" ] || die "no Engineering System contract in $1
   this branch has not adopted the standard, or the adoption lives on another branch
-  adopt it:  engsys init --project $1 --detect --hooks
-  diagnose:  engsys doctor --project $1"
+  adopt it:  engsys init --project $(shell_quote "$1") --detect --hooks
+  diagnose:  engsys doctor --project $(shell_quote "$1")"
 }
 
 # 프로젝트의 명령을 실행하지 않고 판정할 수 있는 것을 모두 본다. lock 은 따로 본다. upgrade 가 새
@@ -487,7 +497,8 @@ check_contract() {
   # Git 이 무시하는 파일은 clone 에 없다. 여기서는 검사가 돌고 팀원에게서는 돌지 않는다.
   # shellcheck disable=SC2086
   ignored_file=$(cd "$1" && git check-ignore $clone_files | sed -n '1p')
-  [ -z "$ignored_file" ] || die "Git ignores $ignored_file, so a clone does not get it; change .gitignore"
+  [ -z "$ignored_file" ] || die "Git ignores $ignored_file, so a clone does not get it
+  change this rule, or add the file with git add -f: $(git -C "$1" check-ignore -v "$ignored_file" | cut -f 1)"
   crlf_file=$(crlf_files "$1" | sed -n '1p')
   [ -z "$crlf_file" ] || die "a clone on Windows gets CRLF line endings in $crlf_file, and sh cannot run or read it
   add to .gitattributes: ${crlf_file%/*}/** text eol=lf"
@@ -524,7 +535,12 @@ check() {
   done
   project_dir=$(normalise_project_dir "$project_dir")
   require_worktree "$project_dir"
-  [ -z "$check_revision" ] || require_tree_is_commit "$project_dir" "$check_revision" Checking
+  if [ -n "$check_revision" ]; then
+    require_tree_is_commit "$project_dir" "$check_revision" \
+      'these checks would judge other content, because the working tree is not' \
+      'commit or stash the difference, or check out that commit'
+    printf 'Checking commit %s\n' "$tree_commit"
+  fi
   printf '%s\n' "engsys revision: $(system_revision)"
   check_contract "$project_dir"
   check_lock "$project_dir"
@@ -532,7 +548,8 @@ check() {
 }
 
 # git 이 pre-push hook 에 주는 ref 목록에서 받을 쪽의 branch 이름과 그 끝의 commit 을 본다. 이름은 지금
-# checkout 한 branch 가 아니라 받을 쪽의 것이다. 둘은 다를 수 있다. 지우는 ref 는 볼 commit 이 없다.
+# checkout 한 branch 가 아니라 받을 쪽의 것이다. 둘은 다를 수 있다. 지우는 ref 는 볼 commit 이 없다. 설명이
+# 달린 tag 는 자기 object 를 보내지만 볼 것은 그 commit 이라, branch 와 함께 보내도 한 번만 본다.
 verify_push() {
   push_project=$1
   push_refs=$(awk '$2 ~ /[^0]/ { print $2, $3 }')
@@ -543,7 +560,9 @@ verify_push() {
   for push_branch in $(printf '%s\n' "$push_refs" | sed -n 's|^[^ ]* refs/heads/||p'); do
     vcs check-branch --project "$push_project" --branch "$push_branch"
   done
-  for push_commit in $(printf '%s\n' "$push_refs" | cut -d ' ' -f 1 | LC_ALL=C sort -u); do
+  for push_commit in $(printf '%s\n' "$push_refs" | while read -r push_object push_name; do
+      git -C "$push_project" rev-parse --verify -q "$push_object^{commit}" || printf '%s\n' "$push_object"
+    done | LC_ALL=C sort -u); do
     verify --project "$push_project" --revision "$push_commit"
   done
 }
@@ -600,9 +619,7 @@ verify() {
     verify_push "$project_dir"
     return
   fi
-  # commands.verify 와 generator 는 개발 환경(untracked venv·node_modules)을 쓰므로 임의 commit 을
-  # 깨끗한 worktree 로 꺼내 돌릴 수 없다. 대신 검사할 tree 가 그 commit 과 같은지 먼저 단언한다.
-  # 그러지 않으면 working tree 를 검사하고 다른 commit 을 통과시킨다.
+  # tree 가 그 commit 과 같은지 먼저 본다. 그러지 않으면 working tree 를 검사하고 다른 commit 을 통과시킨다.
   if [ -n "$verify_revision" ]; then
     check --project "$project_dir" --revision "$verify_revision"
   else
@@ -619,6 +636,10 @@ verify() {
     printf '%s\n' "Running generated document check: $generated_command"
     run_declared_command "$project_dir" "$generated_command"
   done
+  # 파일을 만들거나 고치는 명령은 commit 에 없는 내용으로 통과한다. 그 commit 을 받은 사람에게서는 실패한다.
+  [ -z "$verify_revision" ] || require_tree_is_commit "$project_dir" "$verify_revision" \
+    'the working tree changed while the commands ran, so they may have judged other content than' \
+    'commit or ignore what the commands wrote; if you edited these files, push again'
   printf '%s\n' "engsys verify passed: $project_dir"
 }
 
@@ -637,7 +658,13 @@ upgrade() {
   lock="$project_dir/.engsys/lock.yaml"
   locked=none
   [ ! -f "$lock" ] || locked=$(lock_revision "$lock" 2>/dev/null) || locked=unreadable
+  require_system_revision
   printf '%s\n' "engsys for $project_dir: $locked -> $(system_revision)"
+  case "$locked" in none|unreadable) ;; *)
+    git -C "$system_root" merge-base --is-ancestor "$locked" HEAD 2>/dev/null || printf '%s\n' \
+      "engsys: warning: this checkout does not come after $locked, so the project may go back to an older revision" \
+      "  to get the newest one first: git -C $(shell_quote "$system_root") pull --ff-only" >&2 ;;
+  esac
   # 새 revision 이 이 프로젝트를 받아들일 때만 lock 을 쓴다. 실패하면 되돌릴 것이 없다. hook 이 부르는
   # engsys 도 이 checkout 이어야 한다. lock 은 아직 옛 revision 을 가리킨다.
   export ENGSYS_USE_CHECKOUT=1
@@ -650,8 +677,12 @@ upgrade() {
   printf '%s\n' "Wrote $lock. Run the project's own tests with engsys verify."
 }
 
+# 붙여 넣어 실행할 수 있는 표기다. 빈칸이나 shell 이 읽는 글자가 없는 경로는 그대로 적는다.
 shell_quote() {
-  printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")"
+  case "$1" in
+    ''|*[!A-Za-z0-9_./:@%+=-]*) printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")" ;;
+    *) printf %s "$1" ;;
+  esac
 }
 
 shellenv() {
@@ -659,7 +690,22 @@ shellenv() {
   printf 'export PATH=%s:"$PATH"\n' "$(shell_quote "$bin_dir")"
 }
 
+# 지금 위치나 그 위에서 처음 만나는 계약의 자리다. 저장소 밖으로는 나가지 않는다.
+contract_above() (
+  while [ ! -f .engsys/project.yaml ]; do
+    [ ! -e .git ] && [ "$(pwd)" != / ] && cd .. || exit 1
+  done
+  pwd
+)
+
 command=${1:-help}
+[ "$*" != docs ] || set -- docs check
+# 하위 디렉토리에서 부른 명령도 그 프로젝트를 본다. 거기에는 계약이 없으므로, 그대로 두면 아무것도 선언하지 않은
+# 프로젝트로 읽고 어긴 것도 통과시킨다.
+case "$command $* " in
+  *' --project '*|'vcs vcs '|init*|setup*|shellenv*|help*|-*) ;;
+  *) ! project_above=$(contract_above) || set -- "$@" --project "$project_above" ;;
+esac
 # 이 목록 밖의 명령은 프로젝트를 판정한다. 그 프로젝트가 잠근 revision 이 답한다.
 case "$command" in
   init|setup|doctor|upgrade|shellenv|help|-h|--help) ;;

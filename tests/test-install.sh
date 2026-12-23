@@ -38,6 +38,16 @@ grep -Fq 'already activates this checkout' "$temporary/result"
 grep -Fq 'already registered' "$temporary/result"
 [ "$(wc -l <"$profile")" = "$before" ]
 
+# 경로에 빈칸이나 따옴표가 있어도 새 shell 이 그 줄을 읽는다.
+spaced="$temporary/it's my dir"
+mkdir "$spaced"
+cp -R "$clone" "$spaced/clone"
+for attempt in 'added the activation line' 'already activates this checkout'; do
+  (cd "$spaced/clone" && ./install.sh --profile-file "$temporary/spaced") >"$temporary/result" 2>&1 || true
+  grep -Fq "$attempt" "$temporary/result"
+done
+[ "$(PATH=/usr/bin:/bin sh -c '. "$1"; command -v engsys' sh "$temporary/spaced")" = "$spaced/clone/bin/engsys" ]
+
 # 다른 checkout 을 가리키는 줄이 있으면 덮지 않고 알린다.
 other="$temporary/other-profile"
 printf 'eval "$(/somewhere/else/bin/engsys shellenv)"\n' >"$other"
@@ -50,15 +60,25 @@ install
 grep -Fq 'Engineering System:' "$temporary/result"
 grep -Fq 'engsys on PATH' "$temporary/result"
 
-# Git Bash 의 $SHELL 은 /bin/bash.exe 다. 확장자 때문에 bash 분기를 놓치면 없던 .profile 을
-# 새로 만들어 거기에 쓰고, 로그인 셸이 읽는 파일에는 아무것도 남지 않는다.
-home="$temporary/home"
-mkdir -p "$home"
-: >"$home/.bashrc"
-: >"$home/.bash_profile"
-(cd "$clone" && HOME="$home" SHELL=/usr/bin/bash.exe ./install.sh) >"$temporary/result" 2>&1 || true
-grep -Fq "added the activation line to $home/.bash_profile" "$temporary/result"
-[ ! -e "$home/.profile" ]
+# bash 의 새 터미널이 읽는 파일은 OS 와 이미 있는 파일에 따라 다르다. 다른 파일에 쓰면 아무 일도 일어나지 않는다.
+# Git Bash 의 $SHELL 은 /bin/bash.exe 다.
+mkdir "$temporary/bin"
+printf '#!/bin/sh\nprintf "%%s\\n" "$SYSTEM"\n' >"$temporary/bin/uname"
+chmod +x "$temporary/bin/uname"
+writes() {
+  home="$temporary/home-$((homes = ${homes:-0} + 1))"
+  mkdir "$home"
+  for existing in $4; do : >"$home/$existing"; done
+  (cd "$clone" && SYSTEM=$1 HOME="$home" SHELL=$2 PATH="$temporary/bin:$PATH" ./install.sh) >"$temporary/result" 2>&1 || true
+  grep -Fq "added the activation line to $home/$3" "$temporary/result" \
+    || { printf '%s with %s: expected %s\n' "$1" "$4" "$3" >&2; cat "$temporary/result" >&2; exit 1; }
+  [ "$(ls -A "$home" | tr '\n' ' ')" = "$(printf '%s\n' $4 "$3" | LC_ALL=C sort -u | tr '\n' ' ')" ]
+}
+writes MINGW64_NT-10.0 /usr/bin/bash.exe .bash_profile '.bash_profile .bashrc'
+writes Darwin /bin/bash .bash_profile .bashrc
+writes Darwin /bin/bash .profile '.bashrc .profile'
+writes Linux /bin/bash .bashrc .bash_profile
+writes Darwin /bin/zsh .zshrc .bash_profile
 
 # 시스템 clone 밖에서는 실행하지 않는다.
 mkdir -p "$temporary/elsewhere"

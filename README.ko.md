@@ -18,7 +18,7 @@ status: active
 | Claude Code의 merge request 생성·수정 | 제목, 본문 |
 
 - 프로젝트에 추가되는 dependency: 없음
-- 프로젝트에 남는 것: 계약, lock, `engsys`를 부르는 짧은 hook 세 개
+- 프로젝트에 남는 것: 계약, lock, `engsys`를 부르는 짧은 hook 세 개, Claude Code에 계약을 알리는 규칙 파일
 
 ## 처음 붙일 때
 
@@ -31,8 +31,8 @@ cd engineering-system
 ```
 
 - `install.sh` 변경 범위: shell profile에 PATH 한 줄 추가, 이 clone의 Git hook 등록
-- 되돌리기: 추가된 줄 삭제
 - 완료 후 새 터미널 필요
+- PATH에서 빼기: 추가된 줄 삭제
 
 ### 2. 프로젝트 연결 — 프로젝트당 한 번
 
@@ -41,10 +41,14 @@ cd /내/프로젝트
 engsys setup
 ```
 
-- 감지: 검증 명령, branch, 커밋 메시지의 언어. 작성할 계약 전문을 먼저 표시
+- 대상: 저장소의 맨 위 디렉토리만 가능. 그 아래에 둔 hook은 Git이 실행하지 않음
+- 감지: 검증 명령, branch, 커밋 메시지의 언어. 아직 빈 문서 디렉토리에는 유형 배정. 작성할 계약 전문을 먼저 표시
 - 등록 후 멈추는 `.git/hooks`의 기존 hook도 미리 표시
 - 변경마다 질문, 마지막에 `engsys doctor` 실행. 질문 생략: `--yes`
 - 중단 시: 멈춘 단계, 다음 명령, 전체 출력 파일 표시. 롤백 없음 → 원인 수정 후 재실행
+- 직접 할 일
+  - `.claude/settings.json`이 이미 있는 프로젝트: 덮지 않음 → [`templates/project/.claude/settings.json`](templates/project/.claude/settings.json)의 hook을 직접 추가. 동작하기 전까지 `engsys check` 실패
+  - merge request 양식: 설치하지 않음 → 필요하면 [`templates/project`](templates/project)에서 GitHub용이나 GitLab용 복사
 
 ### 3. 생성 파일 commit
 
@@ -70,15 +74,15 @@ cd /내/프로젝트 && engsys setup
 |---|---|
 | `engsys check` | 프로젝트의 명령 실행 없이 계약에 선언된 것 전부 판정 |
 | `engsys verify` | `check` 후 프로젝트가 선언한 명령 실행, 명령이 남긴 시험 report 판정 |
-| `engsys verify --group unit` | 시험 group 하나만 실행·판정 |
+| `engsys verify --group unit` | 시험 group 하나의 명령 실행(없으면 `commands.verify`), 그 group만 판정 |
 | `engsys verify --push` | push가 쓰는 branch의 이름과 각 branch 마지막 commit 검사. `pre-push` hook이 호출 |
 | `engsys doctor` | hook과 고정 revision의 동작 여부 보고. 변경 없음 |
 | `engsys upgrade` | 내 `engsys`로 프로젝트 판정. `--apply` 시 그 revision으로 고정 |
 | `engsys docs new` | 유형별 metadata·제목이 든 문서 생성 |
 | `engsys vcs base-branch` | 새 작업의 분기 기준 branch 응답 |
-| `engsys vcs check-merge-request` | merge request를 열기 전 본문 검사 |
+| `engsys vcs check-merge-request` | merge request를 열기 전 제목과 본문 검사 |
 
-- 대상: 현재 디렉토리. 다른 프로젝트는 `--project`로 지정
+- 대상: `setup`·`init`은 현재 디렉토리, 나머지는 현재 디렉토리를 감싼 프로젝트. 다른 프로젝트는 `--project`로 지정
 - 전체 옵션: `engsys help`
 
 ## 계약
@@ -131,6 +135,13 @@ documentation:
 - 지원 문법: YAML의 일부 — 들여쓴 key와 목록, 한 줄에 쓴 값, `[a, b]`. 주석은 별도 줄에만. 그 밖의 표기는 줄 번호와 함께 거절(건너뛴 선언은 통과한 것처럼 보이기 때문)
 - OS마다 명령이 다를 때(Python 가상환경 등): `verify` 옆에 `verify-macos`·`verify-linux`·`verify-windows` 추가
 
+| `vcs` 아래의 key | 쓰임 |
+|---|---|
+| `branch.naming` | 목록 밖 이름의 branch를 쓰는 push 중단 |
+| `branch.protected` | `naming`에 적지 않아도 되는 이름. 직접 push를 막는 것은 Git 서버의 몫 |
+| `branch.prefixes` | `engsys vcs base-branch`의 답: 이름이 `hotfix` 접두사로 시작하면 production branch, 아니면 첫 역할의 branch |
+| `merge-request` | 선언하면 merge request 검사 시작. `target`은 사람과 도구가 읽는 값이며 실제 요청의 대상과 비교하지 않음 |
+
 ### 시험
 
 - 배경: 명령은 돌려야 할 시험 파일을 열지 않고도 통과 가능 → 시험 파일마다 무엇이 돌리는지 `tests`에 선언
@@ -160,8 +171,8 @@ tests:
 | `not-automatic` | 자동 실행 없음과 그 이유 |
 
 - 이름으로 찾는 시험: Python·JavaScript·TypeScript. 어느 group에도 없으면 `engsys check` 실패
-  - `test_*.py`, `*_test.py`, `tests.py`
-  - `*.test.ts`, `*-test.ts`, `*_test.ts`, `test.ts`, `test` 대신 `spec`인 이름, `__tests__/` 안의 모든 스크립트
+  - Python: `test_*.py`, `*_test.py`, `tests.py`
+  - JavaScript·TypeScript: `*.test.ts`, `*-test.ts`, `*_test.ts`, `test.ts`, `test` 대신 `spec`인 이름, `__tests__/` 안의 모든 스크립트
 - 그 밖의 이름(`test/cart.js`, `check.bats`): 자동으로 찾지 못함 → `paths`에 직접 지정, 언어 무관
 
 | 경로 | 가리키는 시험 |
@@ -182,8 +193,17 @@ vitest run --reporter=default --reporter=junit --outputFile.junit=reports/unit.x
 
 - 정본: [commit contract](packages/vcs-gov/commit-contract.yaml) — 헤더 형식, type 목록, 길이 제한, merge request 절. 프로젝트 몫은 위 예시의 값뿐
 - branch 이름: 표준 미보유 → 역할 선언 전에는 `engsys vcs base-branch` 응답 없음
-- merge request 본문: Git 밖에 있어 Git hook으로 검사 불가 → `gh pr`·`glab mr`의 생성·수정 직전에 Claude Code hook이 검사. 브라우저나 API로 연 요청은 검사 밖
+- merge request 본문: Git 밖에 있어 Git hook으로 검사 불가 → `gh pr`·`glab mr`의 생성·수정 직전에 Claude Code hook이 검사. 터미널·브라우저·API로 연 요청은 검사 밖
 - 본문 전달: 앞선 명령이 써 둔 파일로만 가능
+- 제목: 커밋 헤더와 같은 형식
+- 본문: 아래 네 절을 이 순서로. `Co-Authored-By`와 `Generated with` 금지
+
+```markdown
+## 요약
+## 변경 사항
+## 검증
+## 영향 및 후속 작업
+```
 
 ```sh
 engsys vcs check-merge-request pr-body.md --title 'fix(api): 만료 토큰 거절'
@@ -191,7 +211,7 @@ gh pr create --title 'fix(api): 만료 토큰 거절' --body-file pr-body.md
 glab mr create -t 'fix(api): 만료 토큰 거절' -d "$(cat pr-body.md)"
 ```
 
-- 마지막 절에 남은 작업을 적으면 추적 항목 링크 필수. 확인 범위: 링크 형식
+- 마지막 절에 남은 작업을 적으면 추적 항목 링크(`#12` 등) 필수. 남은 작업으로 보는 말과 링크 형식의 정본은 commit contract. 항목이 실제로 있는지는 확인하지 않음
 
 ### tracker
 
@@ -222,7 +242,7 @@ engsys docs new --type decision-record cache-strategy
 engsys docs check
 ```
 
-- `docs new`: 절 내용은 비워 둠 → 작성 전에는 검사 불통과
+- `docs new`: 문서가 답할 질문만 적고 절은 비워 둠 → 작성 전에는 검사 불통과
 - `docs check`: 검사하지 않은 문서 수도 함께 표시
 - 글의 질: 명령으로 판정하지 않음. 작성자와 검토자의 기준은 [editorial criteria](packages/docs-gov/editorial.md)
 
@@ -238,12 +258,13 @@ engsys upgrade --project /내/프로젝트 --apply    # lock 작성
 ```
 
 - 이후: `engsys verify` 실행, lock commit
-- `engsys doctor` 안내: `origin/main`에 새 revision이 있을 때, lock의 revision이 `origin/main`에 없어 팀원이 받지 못할 때
-- Git hook은 건너뛰기 가능 → 확실히 하려면 CI에서 같은 검사 실행
+- `engsys doctor` 안내: 내 clone이 마지막으로 받은 `origin/main`에 새 revision이 있을 때, lock의 revision이 `origin/main`에 없을 때(GitHub의 어느 branch에 남아 있는 동안만 팀원이 받을 수 있음)
+- Git hook은 건너뛰기 가능 → 계약·문서·시험을 확실히 하려면 CI에서 다시 판정. 커밋 메시지와 branch 이름은 hook만 검사
+- `--revision HEAD`: push와 같은 판정. 명령이 파일을 고치거나 Git이 무시하지 않는 파일을 남기면 실패(commit에 없는 내용을 판정한 것이므로)
 
 ```sh
 git clone --quiet https://github.com/pis-o-cake/engineering-system "$HOME/engineering-system"
-"$HOME/engineering-system/bin/engsys" verify
+"$HOME/engineering-system/bin/engsys" verify --revision HEAD
 ```
 
 ## Windows

@@ -3,6 +3,7 @@ type: decision-record
 id: 0026
 status: accepted
 date: 2026-12-22
+superseded-in-part-by: 0027
 ---
 
 # 0026. The gate covers GitLab and follows the command
@@ -67,8 +68,10 @@ mention of it.
 - Projects on GitLab get the gate when their plugin is updated. They change nothing in their
   repository.
 - Writing the body and opening the request takes two commands.
-- The hook recognizes a write only through a shell redirection. If `sed -i` or a script rewrites the
-  file in the same command, the hook judges the text from before the command.
-- Requests started through `sh -c`, `eval` or `xargs` are not read and pass without a verdict.
+- A body file counts as rewritten when the same command redirects into it or names it to anything but
+  a command that only reads, such as `cat`. A script that opens the file without naming it in the
+  command goes unnoticed, and the hook judges the text from before the command.
+- Requests started through `sh -c`, `eval`, `xargs` or backticks are read. A request that a script or
+  another language starts passes without a verdict.
 - The reader is a separate file, `merge-request-commands.py`, and has to follow shell syntax. A form
   it misreads is added to `tests/test-merge-request-commands.py` first.

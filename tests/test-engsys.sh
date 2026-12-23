@@ -42,7 +42,7 @@ grep -Fq 'generated-verification' "$temporary/out"
 # checkout 이나 다른 프로젝트의 것으로 판정한다.
 cp "$contract" "$temporary/contract"
 sed "s/printf project-verification/env/" "$temporary/contract" >"$contract"
-(export ENGSYS_PINNED=1; engsys verify >"$temporary/out")
+(unset ENGSYS_CACHE_DIR; export ENGSYS_PINNED=1; engsys verify >"$temporary/out")
 grep -Fxq 'ENGSYS_USE_CHECKOUT=1' "$temporary/out" || fail 'the project command did not print its environment'
 if grep '^ENGSYS_' "$temporary/out" | grep -v '^ENGSYS_USE_CHECKOUT='; then
   fail 'an internal variable reached a project command'
@@ -52,6 +52,24 @@ cp "$temporary/contract" "$contract"
 if "$system_root/bin/engsys" init --project "$project" --verify 'printf ok' >/dev/null 2>&1; then
   fail 'init overwrote an existing contract'
 fi
+
+# clone 이 아니라 내려받은 표준에는 고정할 revision 이 없다. 반만 쓴 계약은 다른 명령이 끝내지 못한다.
+downloaded="$temporary/downloaded"
+mkdir -p "$downloaded" "$temporary/new"
+cp -R "$system_root/bin" "$system_root/lib" "$system_root/packages" "$system_root/templates" "$downloaded/"
+git -C "$temporary/new" init -q
+if "$downloaded/bin/engsys" init --project "$temporary/new" --verify true --hooks >"$temporary/out" 2>&1; then
+  fail 'init locked a revision that does not exist'
+fi
+grep -Fq 'clone github.com/pis-o-cake/engineering-system instead of downloading it' "$temporary/out" \
+  || fail 'init did not say how to get a revision'
+[ "$(ls -A "$temporary/new")" = .git ] || fail 'init left a part of a contract behind'
+
+# Git 이 거절한 이유를 숨기지 않는다. 주인이 다른 저장소는 CI container 에 흔하다.
+if GIT_TEST_ASSUME_DIFFERENT_OWNER=1 "$system_root/bin/engsys" check --project "$project" >"$temporary/out" 2>&1; then
+  fail 'check passed a repository Git refused to open'
+fi
+grep -Fq 'dubious ownership' "$temporary/out" || fail 'the reason Git gave is missing'
 
 # 지금은 읽지 않는 선언과 파일이 남아 있으면 무엇을 지울지 말하고 멈춘다. 남겨 두면 아직 검사하는
 # 것으로 읽힌다.
@@ -70,6 +88,27 @@ mkdir "$project/.engsys/reviews"
 rejects 'a retired directory' 'engsys no longer reads .engsys/reviews; delete it'
 rmdir "$project/.engsys/reviews"
 engsys check >/dev/null
+
+# 하위 디렉토리에서 불러도 그 프로젝트의 계약으로 판정한다. 계약을 찾지 못하면 어긴 것도 통과한다.
+mkdir -p "$project/backend/app" "$project/inner"
+printf "vcs:\n  commit:\n    subject-language: 'ko'\n  merge-request:\n    target: 'main'\n" >>"$contract"
+mv "$project/.claude/settings.json" "$temporary/settings"
+cp "$system_root/templates/project/.claude/settings.json" "$project/.claude/settings.json"
+printf '## 배경\n\nx\n' >"$project/backend/app/body.md"
+below() { (cd "$project/$1" && shift && "$system_root/bin/engsys" "$@") >"$temporary/out" 2>&1; }
+for refused in 'vcs check-merge-request body.md' 'vcs check-message body.md'; do
+  # shellcheck disable=SC2086
+  if below backend/app $refused; then fail "a call from a subdirectory passed: $refused"; fi
+done
+below backend/app check || { cat "$temporary/out" >&2; fail 'check from a subdirectory failed'; }
+grep -Fxq "engsys check passed: $project" "$temporary/out" || fail 'check did not judge the project above'
+# 다른 저장소의 계약을 대신 쓰지 않고, 인자로 받은 프로젝트는 그대로 쓴다.
+git -C "$project/inner" init -q
+if below inner check; then fail 'a repository without a contract used the one around it'; fi
+if below backend/app check --project .; then fail 'the project given as an argument was replaced'; fi
+rm -r "$project/inner"
+cp "$temporary/contract" "$contract"
+mv "$temporary/settings" "$project/.claude/settings.json"
 
 # lock 은 이 형식과 revision 이 있어야 lock 이다.
 lock="$project/.engsys/lock.yaml"

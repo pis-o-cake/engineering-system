@@ -3,6 +3,7 @@ type: adr
 id: 0013
 status: accepted
 date: 2026-09-09
+superseded-in-part-by: 0019
 ---
 
 # 0013. The push gate judges the commit it sends
@@ -20,6 +21,9 @@ working tree and let a different commit through.
 - The default `pre-push` calls `verify` with each ref's commit to be sent. For a ref that is not
   the checked-out commit, it reports that the ref was not checked. One working tree can be
   identical to only one commit.
+- The comparison covers the whole repository, even when the project is a folder inside it, and runs
+  again after the project's commands (added on 2026-12-23). A command can read a file outside the
+  project, and one that formats or generates files passes on content that the commit does not hold.
 - In a run with `--revision`, if the lock revision cannot be fetched, it stops. Only exploratory runs
   without that argument fall back to the current checkout.
 

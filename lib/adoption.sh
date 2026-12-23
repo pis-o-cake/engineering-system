@@ -78,8 +78,8 @@ setup() {
   printf '\n%s\n' '----------------------------------------------------------------'
   printf '멈춘 곳: [%s] %s\n' "$setup_where_number" "$setup_where"
   printf '위의 마지막 오류 줄이 이유다. 아무것도 되돌리지 않았으니 고치고 다시 실행하면 된다.\n\n'
-  printf '  지금 상태 보기 : engsys doctor --project %s\n' "$setup_project_dir"
-  printf '  다시 실행      : engsys setup --project %s\n' "$setup_project_dir"
+  printf '  지금 상태 보기 : engsys doctor --project %s\n' "$(shell_quote "$setup_project_dir")"
+  printf '  다시 실행      : engsys setup --project %s\n' "$(shell_quote "$setup_project_dir")"
   printf '  전체 기록      : %s\n' "$setup_log"
   printf '%s\n' '----------------------------------------------------------------'
   return 1
@@ -117,7 +117,7 @@ setup_body() {
   if command -v python3 >/dev/null 2>&1; then
     setup_ok 'python3 (merge request 를 여는 명령을 읽는다)'
   else
-    setup_warn 'python3 없음 — merge request 를 여는 명령을 글자로 하나만 찾는다. 다른 검사는 그대로다'
+    setup_warn 'python3 없음 — merge request 를 여는 명령을 글자로 하나만 찾는다. 찾은 요청의 판정은 같다'
   fi
 
   setup_say '시스템 checkout'
@@ -128,7 +128,7 @@ setup_body() {
   if git -C "$system_root" merge-base --is-ancestor "$revision" origin/main 2>/dev/null; then
     setup_ok 'origin/main 에서 도달 가능한 revision 이다'
   else
-    setup_warn 'origin/main 에 없는 revision 이다. 팀원이 이 lock 을 받지 못한다'
+    setup_warn 'origin/main 에 없는 revision 이다. push 하지 않았거나 그 branch 를 지우면 팀원이 받지 못한다'
   fi
 
   setup_say '개발자 활성화 (이 머신에 한 번)'
@@ -146,7 +146,8 @@ setup_body() {
 
   setup_say '대상 프로젝트'
   require_worktree "$project_dir"
-  setup_ok "Git worktree 다: $project_dir"
+  require_top_folder "$project_dir"
+  setup_ok "Git worktree 의 맨 위다: $project_dir"
   if [ -f "$project_dir/.engsys/project.yaml" ]; then
     setup_ok '계약이 이미 있다. 새로 만들지 않는다'
   else
@@ -254,10 +255,21 @@ hook_calls_engsys() (
   cd "$1" || exit 1
   hook=$(git rev-parse --git-path "hooks/$2")
   [ -x "$hook" ] || exit 1
-  # husky 는 Git 이 부르는 _/pre-push 를 만들고, 그 파일이 한 단계 위의 pre-push 를 부른다.
-  case "$hook" in */_/*) hook="${hook%/_/*}/$2" ;; esac
-  grep -v '^[[:space:]]*#' "$hook" | grep -q engsys
+  hook=$(own_hook "$hook")
+  grep -v '^[[:space:]]*#' "$hook" 2>/dev/null | grep -q engsys
 )
+
+# husky 는 Git 이 부르는 _/pre-push 를 만들고, 그 파일이 한 단계 위의 pre-push 를 부른다. 사람이 쓰는 것은 뒤의 것이다.
+own_hook() {
+  case "$1" in */_/*) printf '%s/%s' "${1%/_/*}" "${1##*/}" ;; *) printf '%s' "$1" ;; esac
+}
+
+# 이 컴퓨터의 모든 저장소가 부르는 디렉토리다. engsys 를 거기에 두면 계약이 없는 저장소의 push 도 막는다.
+shared_hooks() {
+  shared_path=$(git config --global --get core.hooksPath 2>/dev/null) \
+    && [ "$shared_path" = "$(git config --get core.hooksPath)" ] || return 1
+  case "$shared_path" in /*|'~'*|[A-Za-z]:*) printf '%s' "$shared_path" ;; *) return 1 ;; esac
+}
 
 # hook 이 막지 못하는 이유마다 고칠 곳이 다르다. setup 은 이미 있는 파일을 고치지 않는다.
 hook_fix() (
@@ -265,31 +277,48 @@ hook_fix() (
   hook=$(git rev-parse --git-path "hooks/$2")
   if [ -z "$(git config --get core.hooksPath 2>/dev/null)" ] \
       || { [ ! -e "$hook" ] && [ "$(git config --get core.hooksPath)" = .githooks ]; }; then
-    printf 'run: engsys setup --project %s' "$1"
+    printf 'run: engsys setup --project %s' "$(shell_quote "$1")"
+  elif shared_hooks >/dev/null; then
+    printf 'Git runs the hooks in %s for every repository; to run those of this project instead: git -C %s config core.hooksPath .githooks' \
+      "$(shared_hooks)" "$(shell_quote "$1")"
   elif [ ! -e "$hook" ]; then
     printf 'create %s that runs: %s' "$hook" "$3"
   elif [ ! -x "$hook" ]; then
-    printf 'Git skips a hook that is not executable: chmod +x %s, and commit the change' "$hook"
+    printf 'Git skips a hook that is not executable: chmod +x %s, and commit the change' "$(shell_quote "$hook")"
   else
-    printf 'let %s run: %s' "$hook" "$3"
+    printf 'let %s run: %s' "$(own_hook "$hook")" "$3"
   fi
 )
 
-# 설정에서 merge request 검사를 부르는 명령을 꺼낸다. 한 줄에 다른 key 가 이어져도 문자열의 끝을 지킨다.
+# 설정에서 Bash 명령 앞에 도는 merge request 검사를 꺼낸다. 이벤트나 도구가 다른 자리에 적은 것은 돌지 않으므로
+# hooks.PreToolUse[].hooks[].command 만 보고, 앞뒤 어디에 있든 같은 묶음의 matcher 를 함께 본다.
 session_gate_command() {
-  awk '
+  LC_ALL=C awk '
     { text = text $0 "\n" }
     END {
-      while (match(text, /"command"[ \t\n]*:[ \t\n]*"/)) {
-        text = substr(text, RSTART + RLENGTH)
-        command = ""
-        while (text != "" && (character = substr(text, 1, 1)) != "\"") {
-          if (character == "\\") { text = substr(text, 2); character = substr(text, 1, 1) }
-          command = command character
-          text = substr(text, 2)
+      while (at < length(text)) {
+        character = substr(text, ++at, 1)
+        if (character ~ /[{[]/) { key[++depth] = ""; if (depth == 4) gate = matcher = "" }
+        if (character ~ /[]}]/) {
+          if (depth == 4 && found == "" && (matcher ~ /^\*?$/ || "Bash" ~ "^(" matcher ")$")) found = gate
+          depth--
         }
-        if (command ~ /merge-request/) { print command; exit }
+        if (character != "\"") continue
+        value = ""
+        while (at < length(text) && (character = substr(text, ++at, 1)) != "\"") {
+          if (character == "\\") character = substr(text, ++at, 1)
+          value = value character
+        }
+        following = substr(text, at + 1, 40)
+        if (following ~ /^[ \t\r\n]*:/) {
+          key[depth] = value
+          if (depth == 1 && value == "disableAllHooks" && following ~ /^[ \t\r\n]*:[ \t\r\n]*true/) exit
+        } else if (key[1] == "hooks" && key[2] == "PreToolUse") {
+          if (depth == 4 && key[4] == "matcher") matcher = value
+          if (depth == 6 && key[6] == "command" && value ~ /merge-request/) gate = value
+        }
       }
+      print found
     }
   ' "$1"
 }
@@ -329,8 +358,7 @@ doctor() {
 
   resolved=$(command -v engsys 2>/dev/null || true)
   if [ -z "$resolved" ]; then
-    doctor_report fail 'engsys is not on PATH' \
-      "add this line to your shell profile: eval \"\$($system_root/bin/engsys shellenv)\""
+    doctor_report fail 'engsys is not on PATH' "run: sh $(shell_quote "$system_root/install.sh"), then open a new shell"
   elif same_file "$resolved" "$system_root/bin/engsys"; then
     doctor_report ok "engsys on PATH: $resolved"
   else
@@ -349,7 +377,7 @@ doctor() {
     doctor_report ok 'project contract and lock pass engsys check'
   else
     doctor_report fail 'project contract or lock does not pass engsys check' \
-      "run: engsys check --project $project_dir"
+      "run: engsys check --project $(shell_quote "$project_dir")"
   fi
 
   # 위의 판정은 잠긴 revision 이 했다. 거기서 통과한 계약도 이 checkout 은 읽지 못할 수 있다. 무엇을 선언했는지
@@ -398,18 +426,18 @@ doctor() {
     doctor_report ok "locked system revision is available: $locked"
     if git -C "$system_root" merge-base --is-ancestor "$locked" origin/main 2>/dev/null; then
       if [ "$locked" = "$(git -C "$system_root" rev-parse origin/main 2>/dev/null)" ]; then
-        doctor_report ok 'lock is at origin/main'
+        doctor_report ok 'lock is at origin/main as this clone last fetched it'
       else
         doctor_report warn 'a newer system revision is on origin/main' \
-          "review it first: engsys upgrade --project $project_dir"
+          "review it first: engsys upgrade --project $(shell_quote "$project_dir")"
       fi
     else
       doctor_report warn 'locked revision is not on origin/main yet' \
-        'push or merge it before a teammate clones this project; their engsys cannot fetch it'
+        'merge it; a teammate cannot fetch it before it is pushed or after its branch is deleted'
     fi
   else
     doctor_report fail "locked system revision is missing locally: $locked" \
-      "run: git -C $system_root fetch origin"
+      "run: git -C $(shell_quote "$system_root") fetch origin"
   fi
   doctor_finish
 }

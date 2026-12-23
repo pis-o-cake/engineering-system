@@ -3,6 +3,7 @@ type: adr
 id: 0012
 status: accepted
 date: 2026-09-09
+superseded-in-part-by: 0019, 0027
 ---
 
 # 0012. Project commands run at the revision the lock points to

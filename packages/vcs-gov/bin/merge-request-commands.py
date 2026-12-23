@@ -20,9 +20,9 @@ TOOLS = {
 }
 SHARED = {"--title": "title", "-t": "title", "--repo": "repo", "-R": "repo", "--help": "help", "-h": "help"}
 # 명령 이름 앞에 올 수 있는 말이다.
-LEADING = {"{", "!", "if", "then", "elif", "else", "while", "until", "do", "time", "command", "exec", "env", "export"}
+LEADING = {"{", "!", "if", "then", "elif", "else", "while", "until", "do", "time", "command", "exec", "export"}
 # 다른 명령을 실행하는 명령이다. 앞에 붙는 인자가 제각각이라 그 뒤에서 도구 이름을 찾는다.
-WRAPPERS = {"timeout", "gtimeout", "nohup", "nice", "sudo", "xargs", "caffeinate"}
+WRAPPERS = {"timeout", "gtimeout", "nohup", "nice", "sudo", "xargs", "caffeinate", "env"}
 SHELLS = {"sh", "bash", "dash", "zsh"}
 # 파일을 읽기만 하는 명령이다. 그 밖의 명령이 언급한 본문 파일은 그 명령이 고쳤을 수 있다.
 READERS = {"cat", "head", "tail", "wc", "ls", "stat", "grep", "diff", "test", "[", "[[", "echo", "printf", "engsys"}
@@ -57,6 +57,16 @@ def scan(text, index=0, nested=False):
         found.extend(["(", *inner, ")"])
         return text[start:end], end
 
+    def backticks(start, quote=""):
+        """$(...) 의 옛 표기다. 뒤에서 한 가지만 보면 되게 새 표기로 돌려준다."""
+        end = start + 1
+        while text[end] != "`":
+            end += 2 if text[end] == "\\" else 1
+        # 큰따옴표 안에서는 \" 도 " 다.
+        inner = re.sub(rf"\\([\\$`{quote}])", r"\1", text[start + 1:end])
+        found.extend(["(", *scan(inner)[0], ")"])
+        return f"$({inner})", end + 1
+
     while index < len(text):
         char = text[index]
         if char == "\\":
@@ -77,12 +87,18 @@ def scan(text, index=0, nested=False):
                 elif text.startswith("$(", index):
                     inner, index = substitution(index)
                     word += inner
+                elif text[index] == "`":
+                    inner, index = backticks(index, '"')
+                    word += inner
                 else:
                     word += text[index]
                     index += 1
             index += 1
         elif text.startswith("$(", index):
             inner, index = substitution(index)
+            word = (word or "") + inner
+        elif char == "`":
+            inner, index = backticks(index)
             word = (word or "") + inner
         elif char == "#" and word is None:
             end = text.find("\n", index)
@@ -203,6 +219,9 @@ def requests(command, directory):
                 mentioned.append(resolve(REDIRECT.fullmatch(word)[1] or following, known))
         while words and words[0] in LEADING:
             words = words[1:]
+        # $(< 파일) 에는 명령 이름이 없다.
+        if words[:1] == ["<"]:
+            words = words[2:]
         assigned = {}
         while words and ASSIGNMENT.fullmatch(words[0]):
             found = ASSIGNMENT.fullmatch(words[0])
@@ -223,6 +242,8 @@ def requests(command, directory):
         script = next((index for index, word in enumerate(words) if re.fullmatch(r"-[a-z]*c", word)), None)
         if tool in SHELLS and script and len(words) > script + 1:
             yield from requests(words[script + 1], directory)
+        if tool == "eval":
+            yield from requests(" ".join(words[1:]), directory)
         if tool not in READERS and tool not in TOOLS:
             mentioned.extend(resolve(word, known) for word in words[1:])
         group, actions, names = TOOLS.get(tool, (None, {}, {}))

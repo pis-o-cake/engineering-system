@@ -17,7 +17,7 @@ usage() {
 Usage:
   engsys docs check [--project <directory>] [--path <document>]
 
-  --path checks one document. An unassigned path is not an error.
+  --path checks one document. A document without an assigned type is not an error.
 
 Types come from packages/docs-gov/document-types.yaml at the locked revision. Path assignments,
 deferrals, and exemptions come from documentation.authoring in the project contract.
@@ -42,6 +42,7 @@ types_file="$system_root/packages/docs-gov/document-types.yaml"
 project=$(CDPATH= cd -- "$project" && pwd -P)
 [ -f "$project/.engsys/project.yaml" ] || fail "project contract not found: $project/.engsys/project.yaml"
 . "$system_root/lib/contract.sh"
+. "$system_root/lib/markdown.sh"
 declared=$(project_contract "$project") || exit 2
 
 work=$(mktemp -d)
@@ -57,10 +58,7 @@ contract_rows "$declared" documentation.authoring.assign path type >"$work/assig
 contract_values "$declared" 'documentation.authoring.deferred[]' >"$work/deferred"
 contract_values "$declared" 'documentation.authoring.exempt[]' >"$work/exempt"
 contract_values "$declared" 'documentation.generated[].output' >"$work/generated"
-if [ ! -s "$work/assign" ]; then
-  [ -z "$single_path" ] || exit 0
-  fail 'project contract declares no documentation.authoring.assign entries'
-fi
+[ -s "$work/assign" ] || fail 'project contract declares no documentation.authoring.assign entries'
 # 없는 유형을 배정하면 그 자리에 문서를 만들 때까지 아무도 모른다.
 for type_name in $(cut -f 2 "$work/assign" | sort -u); do
   contract_has "$standard" "types.$type_name" \
@@ -82,9 +80,16 @@ stale_assignments=false
 
 set_glob() {
   case "$1" in
-    *[*?]*) candidate=$1 ;;
-    *) candidate=${1%/}/* ;;
+    *[*?]*) glob=$1 ;;
+    *) glob=${1%/}/* ;;
   esac
+  # 셸은 [lang] 을 글자 하나로 읽는다. 시험의 경로와 같이 적힌 그대로 본다.
+  candidate=
+  while case "$glob" in *'['*) ;; *) false ;; esac; do
+    candidate="$candidate${glob%%'['*}[[]"
+    glob=${glob#*'['}
+  done
+  candidate=$candidate$glob
 }
 listed() {
   # $1 relative path, $2 file with one pattern per line
@@ -114,40 +119,53 @@ assigned_type() {
   printf '%s' "$best_type"
 }
 
-# Document facts: "meta<TAB>key<TAB>value", "head<TAB>text", "lead<TAB>0|1".
+# Document facts: "meta<TAB>key<TAB>value", "head<TAB>filled<TAB>text", "lead<TAB>lines<TAB>first line".
 document_facts() {
   case "$1" in
-    *.md) awk '
+    *.md) awk "$markdown_code"'
+        # YAML 의 값 하나다. 따옴표와 뒤의 주석을 뗀다.
+        function print_value(value,    quote, end) {
+          gsub(/^[ \t]+|[ \t]+$/, "", value)
+          quote = substr(value, 1, 1)
+          if (quote == "\"" || quote == "\047") {
+            value = substr(value, 2); end = index(value, quote)
+            if (end) value = substr(value, 1, end - 1)
+          } else sub(/(^|[ \t]+)#.*$/, "", value)
+          if (value != "") print "meta\t" key "\t" value
+        }
+        # Windows 는 문서를 CRLF 로 받을 수 있다. 글이 같으면 판정도 같다.
+        { sub(/\r$/, "") }
         NR == 1 && $0 == "---" { in_front = 1; next }
         in_front && $0 == "---" { in_front = 0; next }
+        in_front && /^[ \t]*- / { sub(/^[ \t]*- /, ""); print_value($0); next }
         in_front {
           position = index($0, ":")
-          if (position > 1) {
-            key = substr($0, 1, position - 1); value = substr($0, position + 1)
-            gsub(/^[ \t]+|[ \t]+$/, "", key); gsub(/^[ \t]+|[ \t]+$/, "", value)
-            if (value ~ /^\047.*\047$/) value = substr(value, 2, length(value) - 2)
-            if (value != "") print "meta\t" key "\t" value
-          }
+          if (position < 2) next
+          key = substr($0, 1, position - 1); value = substr($0, position + 1)
+          gsub(/^[ \t]+|[ \t]+$/, "", key)
+          if (value ~ /^[ \t]*\[.*\]/) {
+            gsub(/^[ \t]*\[|\].*$/, "", value)
+            count = split(value, items, ",")
+            for (item = 1; item <= count; item++) print_value(items[item])
+          } else print_value(value)
           next
         }
+        in_code($0) { if (title != "") filled = 1; next }
         /^# / && !seen_title { seen_title = 1; next }
-        # {3,} 을 글자 그대로 읽는 awk 가 있다. Debian 과 Ubuntu 의 기본 awk 가 그렇다.
-        /^ ? ? ?(```|~~~)/ { fence = !fence; if (title != "") filled = 1; next }
-        fence { if (title != "") filled = 1; next }
         /^## / {
           if (title != "") print "head\t" filled "\t" title
           in_body = 1; title = substr($0, 4); gsub(/^[ \t]+|[ \t]+$/, "", title); filled = 0; next
         }
         /^#+ / { next }
-        !in_body && /[^ \t]/ { lead = 1 }
+        !in_body && /[^ \t]/ && !lead++ { first = $0 }
         title != "" && /[^ \t]/ { filled = 1 }
         END {
           if (title != "") print "head\t" filled "\t" title
-          print "lead\t" (lead ? 1 : 0)
+          print "lead\t" (lead + 0) "\t" first
         }
       ' "$1" ;;
     *.html) awk '
-        { document = document " " $0 }
+        { sub(/\r$/, ""); document = document " " $0 }
         END {
           rest = document
           while (match(rest, /<meta[^>]*name="doc-[A-Za-z-]+"[^>]*>/)) {
@@ -178,21 +196,25 @@ document_facts() {
 
 # Reference fields declare the evidence a document depends on. A missing target is a broken record.
 reference_fields='spec source supersedes superseded-by current-progress raw-data prototype policy related-adr criteria'
-reference_roots='docs/ backend/ frontend/ infra/ spike/ packages/'
 
 : >"$work/findings"
 checked=0
 deferred_count=0
 exempt_count=0
 unassigned=0
-cd "$project"
 if [ -n "$single_path" ]; then
-  case "$single_path" in
-    "$project"/*) single_path=${single_path#"$project"/} ;;
-    /*) exit 0 ;;
-  esac
-  printf '%s\n' "$single_path" >"$work/paths"
-else
+  # 프로젝트 안에서 부르면 그 자리에서 본 경로가 먼저이고, 아니면 프로젝트에서 본 경로다.
+  here=$(pwd -P)
+  case "$here/" in "$project"/*) ;; *) here=$project ;; esac
+  [ -e "$here/$single_path" ] || here=$project
+  case "$single_path" in /*) ;; *) single_path=$here/$single_path ;; esac
+  [ -e "$single_path" ] || fail "document does not exist: $single_path"
+  single_path=$(CDPATH= cd -- "$(dirname "$single_path")" && pwd -P)/$(basename "$single_path")
+  case "$single_path" in "$project"/*) ;; *) fail "document is outside the project: $single_path" ;; esac
+  printf '%s\n' "${single_path#"$project"/}" >"$work/paths"
+fi
+cd "$project"
+if [ -z "$single_path" ]; then
   # -z 가 없으면 Git 이 따옴표가 든 이름을 다르게 적어, 그 문서를 말없이 놓친다.
   git ls-files -z --cached --others --exclude-standard | tr '\0' '\n' \
     | LC_ALL=C sort -u >"$work/paths"
@@ -201,7 +223,7 @@ fi
 while IFS= read -r path; do
   # engsys 가 두는 파일은 프로젝트가 배정할 문서가 아니다.
   case "$path" in .engsys/*|.claude/rules/engineering-system.md) continue ;; *.md|*.html) ;; *) continue ;; esac
-  grep -Fxq -- "$path" "$work/generated" && continue
+  listed "$path" "$work/generated" && continue
   if listed "$path" "$work/exempt"; then
     exempt_count=$((exempt_count + 1))
     continue
@@ -212,10 +234,9 @@ while IFS= read -r path; do
     printf '%s\n' "$path" >>"$work/unassigned"
     continue
   fi
-  if [ ! -f "$path" ] || [ -L "$path" ]; then
-    [ -z "$single_path" ] || exit 0
-    fail "document must be a regular file: $path"
-  fi
+  # 지우고 아직 stage 하지 않은 문서는 Git 의 목록에만 남아 있다. 볼 것이 없다.
+  [ -e "$path" ] || [ -L "$path" ] || continue
+  [ -f "$path" ] && [ ! -L "$path" ] || fail "document must be a regular file: $path"
   checked=$((checked + 1))
   report() { printf '%s: %s\n' "$path" "$1" >>"$work/findings"; }
 
@@ -234,12 +255,10 @@ while IFS= read -r path; do
       continue
     fi
     [ "$kind" = reference ] || continue
-    case "$target" in http://*|https://*|*' '*|*'*'*) continue ;; esac
-    base=$(dirname "$path")
-    for root in $reference_roots; do
-      case "$target" in "$root"*) base=. ;; esac
-    done
-    [ -e "$base/$target" ] || report "$field points at a missing target: $target"
+    case "$target" in http://*|https://*|'#'*|*'*'*) continue ;; esac
+    # 문서에서 본 경로이거나 프로젝트에서 본 경로다.
+    [ -e "$(dirname "$path")/${target%%#*}" ] || [ -e "${target%%#*}" ] \
+      || report "$field points at a missing target: $target"
   done <"$work/results"
 done <"$work/paths"
 
@@ -247,6 +266,7 @@ findings=$(grep -c . "$work/findings" || true)
 # 통과 여부만 보이면 무엇이 검사 밖에 있는지 알 수 없다. 배정·유예·제외·미배정을 함께 센다.
 if [ -n "$single_path" ]; then
   printf 'Document structure: %s assigned documents, %s findings\n' "$checked" "$findings"
+  [ "$unassigned" -eq 0 ] || sed 's/^/  유형 미배정: /' "$work/unassigned"
 else
   printf 'Document structure: %s assigned documents, %s findings' "$checked" "$findings"
   printf ' (절 검사 유예 %s · 검사 제외 %s · 유형 미배정 %s)\n' \

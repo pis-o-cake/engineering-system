@@ -2,6 +2,7 @@
 
 # 역할과 접두사는 프로젝트가 이름을 정한다. 도구는 그 선언을 읽고 이름을 하드코딩하지 않는다.
 set -eu
+export ENGSYS_USE_CHECKOUT=1
 system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 temporary=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$temporary"' 0

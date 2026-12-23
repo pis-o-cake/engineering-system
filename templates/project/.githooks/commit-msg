@@ -4,7 +4,7 @@
 # engsys judges them at the revision this project locked. Add project checks above the last line.
 set -eu
 
-# 활성화하지 않은 개발자의 commit 은 막지 않는다. push 할 때는 검사기가 있어야 한다.
+# 활성화하지 않은 개발자의 commit 은 막지 않는다. push 는 메시지를 다시 보지 않으므로 여기서 알린다.
 if ! command -v engsys >/dev/null 2>&1; then
   printf 'commit-msg: engsys is not on PATH; the commit message was not checked\n' >&2
   exit 0

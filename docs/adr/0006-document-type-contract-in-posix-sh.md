@@ -3,6 +3,7 @@ type: adr
 id: 0006
 status: accepted
 date: 2026-09-08
+superseded-in-part-by: 0027
 ---
 
 # 0006. docs-gov owns the document type contract, and the structure check stays POSIX sh

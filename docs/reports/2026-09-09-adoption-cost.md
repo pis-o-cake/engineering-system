@@ -1,10 +1,14 @@
 ---
 type: experiment-report
-status: active
+status: archived
 observed: 2026-09-09
 ---
 
 # Document check adoption cost and additional detection experiment
+
+> Measured with revisions that still had review receipts and a plugin.
+> [ADR 0027](../adr/0027-engsys-is-a-checker-and-nothing-else-ships-with-it.md) removed both, so the
+> numbers describe no current revision.
 
 In this repeated macOS experiment, the time to run the bundled document checks fell from a median
 of 8.95 seconds to 4.14 seconds. The additional delay over the existing native document check fell

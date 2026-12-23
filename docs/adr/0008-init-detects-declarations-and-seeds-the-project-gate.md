@@ -3,7 +3,7 @@ type: adr
 id: 0008
 status: accepted
 date: 2026-09-08
-superseded-in-part-by: 0028
+superseded-in-part-by: 0019, 0028
 ---
 
 # 0008. init detects declarations and seeds the project push gate

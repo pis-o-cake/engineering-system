@@ -31,20 +31,18 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-# Git Bash 는 언제나 로그인 셸로 뜨고, .bash_profile -> .bash_login -> .profile 중 처음 있는
-# 파일 하나만 읽는다. 이미 있는 그 파일에 쓰지 않으면 새 터미널에서 활성화되지 않는다.
+# macOS 의 Terminal 과 Git Bash 는 bash 를 로그인 셸로 띄우고, 로그인 셸은 .bash_profile -> .bash_login ->
+# .profile 중 처음 있는 파일 하나만 읽는다. 그 파일에 쓰지 않으면 새 터미널에서 활성화되지 않는다. Linux 의
+# 터미널은 로그인 셸이 아니라서 .bashrc 를 읽는다.
 bash_profile_file() {
   case "$(uname -s 2>/dev/null)" in
-    MINGW*|MSYS*|CYGWIN*|Windows_NT)
+    Darwin|MINGW*|MSYS*|CYGWIN*|Windows_NT)
       for candidate in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
         [ -f "$candidate" ] && { printf '%s' "$candidate"; return 0; }
       done
       printf '%s' "$HOME/.bash_profile"
       ;;
-    *)
-      if [ -f "$HOME/.bash_profile" ]; then printf '%s' "$HOME/.bash_profile"
-      else printf '%s' "$HOME/.bashrc"; fi
-      ;;
+    *) printf '%s' "$HOME/.bashrc" ;;
   esac
 }
 
@@ -63,15 +61,20 @@ if [ -z "$profile_file" ]; then
 fi
 
 marker='# Engineering System'
-line="eval \"\$($system_root/bin/engsys shellenv)\""
+# 빈칸이나 괄호가 든 경로는 따옴표 없이는 새 shell 이 읽지 못한다.
+launcher="$system_root/bin/engsys"
+case "$launcher" in
+  *[!A-Za-z0-9/._-]*) launcher="'$(printf '%s' "$launcher" | sed "s/'/'\\\\''/g")'" ;;
+esac
+line="eval \"\$($launcher shellenv)\""
 
 if [ "$print_only" = true ]; then
   printf '%s\n%s\n' "$marker" "$line"
   exit 0
 fi
 
-if [ -f "$profile_file" ] && grep -Fq 'bin/engsys shellenv' "$profile_file"; then
-  existing=$(grep -F 'bin/engsys shellenv' "$profile_file" | head -1)
+if [ -f "$profile_file" ] && existing=$(grep "bin/engsys'\{0,1\} shellenv" "$profile_file"); then
+  existing=$(printf '%s\n' "$existing" | sed -n '1p')
   if [ "$existing" = "$line" ]; then
     printf 'ok    shell profile already activates this checkout: %s\n' "$profile_file"
   else

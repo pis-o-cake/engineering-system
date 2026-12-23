@@ -25,11 +25,16 @@ lock_revision() {
   contract_values "$lock_contents" system.revision
 }
 
+require_system_revision() {
+  [ "$(system_revision)" != unversioned ] \
+    || die "system checkout is not a Git repository; cannot record a lock revision
+  clone github.com/pis-o-cake/engineering-system instead of downloading it, and run engsys from there"
+}
+
 write_lock() {
   lock_destination=$1
+  require_system_revision
   revision=$(system_revision)
-  [ "$revision" != unversioned ] \
-    || die "system checkout is not a Git repository; cannot record a lock revision"
   # 검증은 working tree로 돌지만 lock은 commit만 가리킬 수 있다. 어긋남을 조용히 넘기지 않는다.
   system_is_clean || printf '%s\n' \
     "engsys: warning: system checkout has uncommitted changes; the lock records committed revision $revision" >&2
@@ -44,7 +49,7 @@ write_lock() {
 locked_release() {
   revision=$1
   case "$revision" in
-    ''|*[!A-Za-z0-9._-]*) die "unsupported lock revision: $revision" ;;
+    ''|.*|*[!A-Za-z0-9._-]*) die "unsupported lock revision: $revision" ;;
   esac
 
   if [ "$(system_revision)" = "$revision" ] && system_is_clean; then
@@ -53,11 +58,15 @@ locked_release() {
   fi
 
   cache_dir="$(cache_root)/releases/$revision"
+  # 이 자리를 만든 clone 을 옮기거나 지우면 Git 이 열지 못한다. 누가 고친 것이 아니므로 다시 꺼낸다.
+  cached_from=$(sed -n 's/^gitdir: //p' "$cache_dir/.git" 2>/dev/null || :)
+  [ -z "$cached_from" ] || (cd "$cache_dir" && [ -e "$cached_from" ]) || rm -rf "$cache_dir"
   if [ -d "$cache_dir" ]; then
     # 경로를 열지 못한 것과 담긴 revision 이 다른 것은 다른 문제다. 하나로 뭉치면 멀쩡한
     # cache 를 고치라고 안내하게 되고, 실제 원인(환경이 경로를 가림)은 끝까지 안 보인다.
     cached_revision=$(git -C "$cache_dir" rev-parse HEAD 2>/dev/null) \
-      || die "could not read the cached revision; git could not open $cache_dir"
+      || die "could not read the cached revision; git could not open $cache_dir
+  engsys unpacks it again when that directory is gone"
     [ "$cached_revision" = "$revision" ] || die "cached revision is invalid: $cache_dir"
     [ -z "$(git -C "$cache_dir" status --porcelain --untracked-files=no 2>/dev/null)" ] \
       || die "cached revision has local changes: $cache_dir"

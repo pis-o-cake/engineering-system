@@ -71,5 +71,7 @@ were always shipped together. The self lock needed a second commit after every c
 - Whether a document is correct and well supported is judged by its author and the reviewer of the
   change. The [editorial criteria](../../packages/docs-gov/editorial.md) remain as their reference.
 - `3731783` is the last revision that has the removed parts.
-- This record replaces ADR 0003, 0005, 0009, 0010, 0015, 0021, 0023 and 0025. In ADR 0004 it
-  replaces the generated catalog and in ADR 0024 the skill.
+- This record replaces ADR 0003, 0005, 0009, 0010, 0015, 0021, 0023 and 0025. It replaces these parts
+  of others: the generated catalog in ADR 0004, the review in ADR 0006, the commands `claude`, `sync`
+  and `review` in ADR 0012, the update of copied hooks in ADR 0019, the skill in ADR 0022, the plugin
+  that delivered the hook in ADR 0026, and in ADR 0024 the skill with the steps only it followed.
