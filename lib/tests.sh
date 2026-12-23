@@ -128,7 +128,7 @@ judge_test_report() (
     printf '%s\n' "engsys: tests.$3: the command wrote no report at $tests_report" >&2
     exit 1
   fi
-  printf '%s\n' "$tests_files" | sed -n "s/^$3$(printf '\t')//p" \
+  printf '%s\n' "$tests_files" \
     | awk -v group="$3" -v root="$1" -f "$system_root/lib/test-report.awk" \
       reading=files - reading=report RS='<' "$tests_report"
 )

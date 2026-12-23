@@ -17,7 +17,9 @@ in no group, and `engsys verify` reads the reports and fails when a file had no 
 - `report` is one JUnit XML file that Git ignores and no other group uses. `verify` deletes it, runs
   the command that writes it and judges it before the next command runs. Each file of the group needs
   at least one test that ran, and none may have failed. A name in the report that fits two files
-  proves neither, unless it is the whole path of one of them.
+  proves neither, unless it is the whole path of one of them. A name that fits a file of another group
+  proves nothing here, and neither does the entry that Node's runner writes for a file in which it found
+  no test (both added on 2026-12-23).
 - A group with a report may have its own `command`, with a variant for each OS. Otherwise
   `commands.verify` has to write the report. `engsys verify --group <name>` runs and judges one group.
   It cannot be combined with `--push` or `--revision`, because a part does not judge a commit.

@@ -2,6 +2,7 @@
 # its cases ran and none failed.
 #   awk -v group=<name> -v root=<project> -f test-report.awk reading=files <list> \
 #     reading=report RS='<' <report>
+# The list has a line <group> TAB <file> for every test file of the project.
 #
 # Reporters name a file in different ways: "src/a.test.ts" (vitest), "tests.test_a.TestClass"
 # (pytest), an absolute path, or a path below the directory they ran in. Every file is therefore
@@ -32,15 +33,24 @@ function offer_path(names, path, file,    name) {
     offer(names, name, file)
 }
 
-function learn(file,    ending, cut) {
-    files[++file_count] = file
-    known[file] = 1
-    offer_path(whole, file, file)
+function learn_endings(names, file,    ending, cut) {
     ending = file
     while ((cut = index(ending, "/")) > 0) {
         ending = substr(ending, cut + 1)
-        offer_path(part, ending, file)
+        offer_path(names, ending, file)
     }
+}
+
+function learn(owner, file) {
+    if (owner != group) {
+        offer_path(other, file, file)
+        learn_endings(other, file)
+        return
+    }
+    files[++file_count] = file
+    known[file] = 1
+    offer_path(whole, file, file)
+    learn_endings(part, file)
 }
 
 function look_up(location,    name, file) {
@@ -57,7 +67,8 @@ function look_up(location,    name, file) {
     # test class 와 describe 는 파일 이름 뒤에 붙는다. 앞에서부터 맞는 가장 긴 이름이 파일이다. 한 파일의 경로
     # 전체이면서 다른 파일의 끝이기도 한 이름은 앞의 것이다. 그러지 않으면 맨 위의 파일은 증명할 길이 없다.
     while (!(name in whole) && !(name in part))
-        if (!sub(/\/[^\/]*$/, "", name)) return ""
+        # 더 짧은 이름이 이 group 의 파일과 우연히 같아도, 다른 group 의 파일을 가리키는 이름은 그 파일의 것이다.
+        if (name in other || !sub(/\/[^\/]*$/, "", name)) return ""
     file = ((name in whole) ? whole[name] : part[name])
     if (file == "" && shared == "") shared = location
     return file
@@ -94,18 +105,29 @@ function read_tag(tag,    name, quote, end, value) {
     closes_itself = (tag ~ /^ *\/>/)
 }
 
+# node 는 시험을 하나도 등록하지 않은 파일을, 그 파일의 이름을 가진 통과한 시험 하나로 적는다.
+function names_its_file(    path, name) {
+    path = "/" given["file"]
+    name = "/" given["name"]
+    gsub(/\\/, "/", path)
+    gsub(/\\/, "/", name)
+    return given["classname"] == "test" && length(path) >= length(name) \
+        && substr(path, length(path) - length(name) + 1) == name
+}
+
 function finish() {
-    if (state == "") return
+    if (state == "file") bare[file] = 1
+    if (state == "" || state == "file") { state = ""; return }
     cases[state]++
-    if (file != "" && state == "skipped") skipped[file] = 1
+    if (file != "" && state == "skipped") { if (!skipped[file]) skipped[file] = reason }
     else if (file != "") proven[file] = 1
     state = ""
 }
 
 # 함수에 넘기기 전에 배열로 만든다.
-BEGIN { split("", whole); split("", part) }
+BEGIN { split("", whole); split("", part); split("", other) }
 
-reading == "files" { learn($0); next }
+reading == "files" { learn(substr($0, 1, index($0, "\t") - 1), substr($0, index($0, "\t") + 1)); next }
 
 # CDATA 와 주석 안의 글은 tag 가 아니다. 실패한 시험의 출력에는 무엇이든 들어 있을 수 있다.
 hidden != "" { if (index($0, hidden)) hidden = ""; next }
@@ -127,7 +149,8 @@ hidden != "" { if (index($0, hidden)) hidden = ""; next }
     finish()
     read_tag($0)
     # googletest 와 CTest 는 돌리지 않은 시험을 속성으로 적는다.
-    state = (given["status"] ~ /^(notrun|disabled)$/) ? "skipped" : "ran"
+    state = names_its_file() ? "file" : (given["status"] ~ /^(notrun|disabled)$/) ? "skipped" : "ran"
+    reason = ""
     location = (given["file"] != "") ? given["file"] : given["classname"]
     file = find(given["file"])
     if (file == "") file = find(given["classname"])
@@ -142,7 +165,7 @@ hidden != "" { if (index($0, hidden)) hidden = ""; next }
 # 실패할 것으로 적은 시험은 돌아서 실패한 것이다.
 /^skipped[ \t\r\n\/>]/ {
     read_tag($0)
-    if (state == "ran" && given["type"] != "pytest.xfail") state = "skipped"
+    if (state == "ran" && given["type"] != "pytest.xfail") { state = "skipped"; reason = given["message"] }
     next
 }
 /^\/testcase/ { finish() }
@@ -163,7 +186,8 @@ END {
         file = files[position]
         if (file in proven) continue
         if (++missing <= 10)
-            complain((file in skipped ? "every test was skipped in " : "no test ran in ") file)
+            complain((file in skipped ? "every test was skipped in " : "no test ran in ") file \
+                (skipped[file] ? ": " skipped[file] : file in bare ? ": it ran, but it registered no test" : ""))
     }
     if (missing > 10) complain("and " (missing - 10) " more files")
     if (missing && shared != "")

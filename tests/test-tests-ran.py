@@ -27,13 +27,14 @@ class ReportTest(unittest.TestCase):
 
     files = ("tests/test_a.py", "tests/test_b.py", "web/app/[id]/page.test.tsx")
 
-    def judge(self, *cases, files=files, root="/project", text=None):
+    def judge(self, *cases, files=files, others=(), root="/project", text=None):
         with tempfile.TemporaryDirectory() as folder:
             written = Path(folder) / "report.xml"
             written.write_text(report(*cases) if text is None else text, encoding="utf-8")
             run = subprocess.run(["awk", "-v", "group=unit", "-v", f"root={root}", "-f",
                                   str(ROOT / "lib/test-report.awk"), "reading=files", "-", "reading=report",
-                                  "RS=<", str(written)], input="\n".join(files) + "\n", text=True, capture_output=True)
+                                  "RS=<", str(written)], text=True, capture_output=True,
+                                 input="".join([*(f"unit\t{file}\n" for file in files), *(f"slow\t{file}\n" for file in others)]))
         return run.returncode, run.stdout + run.stderr
 
     def refuses(self, reason, *cases, **options):
@@ -52,10 +53,14 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(self.judge(a, expected, page), (0, "Tests ran: unit, 3 files, 3 cases, 0 skipped\n"))
         for cases, reason in (
             ((a, page), "no test ran in tests/test_b.py"),
-            ((a, skipped, page), "every test was skipped in tests/test_b.py"),
+            ((a, skipped, page), "every test was skipped in tests/test_b.py: no db"),
+            ((a, case("tests.test_b", "<skipped/>"), skipped, page), "every test was skipped in tests/test_b.py: no db"),
             # googletest 와 CTest 는 돌리지 않은 시험을 속성으로만 적는다.
             ((a, case("tests.test_b", status="notrun"), page), "every test was skipped in tests/test_b.py"),
             ((a, case("tests.test_b", status="disabled"), page), "every test was skipped in tests/test_b.py"),
+            # 이유는 건너뛴 그 시험의 것이다.
+            ((a, case("tests.test_a", '<skipped message="no db"/>'), case("tests.test_b", status="notrun"), page),
+             "every test was skipped in tests/test_b.py\n"),
             ((a, b, case("tests.test_b", "<failure>x</failure>"), page), "1 failed in the report"),
             ((a, b, case("tests.test_b", '<error message="x"/>'), page), "1 failed in the report"),
             # 시험의 출력에 섞인 글은 시험이 아니다.
@@ -110,6 +115,34 @@ class ReportTest(unittest.TestCase):
             with self.subTest(file=file):
                 self.refuses(f"no test ran in {file}", case(word), files=(file,))
                 self.assertEqual(self.judge(case(file), files=(file,))[0], 0)
+
+    def test_a_file_that_registered_no_test_did_not_run_one(self):
+        # node 는 그런 파일을, 그 파일의 이름을 가진 통과한 시험 하나로 적는다.
+        files = ("web/test/db.test.js", "web/test/sum.test.js")
+        ran = case("test", file="/project/web/test/sum.test.js")
+        for name in ("test/db.test.js", "/project/web/test/db.test.js", "test\\db.test.js"):
+            with self.subTest(name=name):
+                bare = f'<testcase name="{name}" time="0.1" classname="test" file="/project/web/test/db.test.js"/>'
+                self.refuses("no test ran in web/test/db.test.js: it ran, but it registered no test", bare, ran, files=files)
+                # 읽다가 멈춘 파일은 실패다. 등록한 시험이 있으면 그 시험이 증거다.
+                self.refuses("1 failed in the report", bare.replace("/>", "><failure/></testcase>"), ran, files=files)
+                self.assertEqual(self.judge(bare, case("test", file="web/test/db.test.js"), ran, files=files)[0], 0)
+        # 파일 하나가 시험 하나인 도구는 classname 에도 파일을 적는다.
+        whole = '<testcase classname="tests/check.sh" name="tests/check.sh" file="tests/check.sh"/>'
+        self.assertEqual(self.judge(whole, files=("tests/check.sh",))[0], 0)
+
+    def test_a_name_of_another_group_proves_nothing_here(self):
+        # tests.integration.test_db 는 앞의 한 단어가 src/shop/tests.py 와 같다.
+        files, others = ("src/shop/tests.py",), ("tests/integration/test_db.py", "tests/tests.py")
+        for name in ("tests.integration.test_db", "tests.integration.test_db.DbTest", "integration.test_db"):
+            with self.subTest(name=name):
+                self.refuses(f'the report names "{name}", which is no test file of this group', case(name),
+                             files=files, others=others)
+        self.assertEqual(self.judge(case("shop.tests.CartTest"), files=files, others=others)[0], 0)
+        # 하위 디렉토리에서 돌린 report 는 그 자리에서 본 경로를 적는다.
+        files, others = ("api/src/shop/tests.py",), ("api/tests/integration/test_db.py",)
+        self.refuses("no test ran in api/src/shop/tests.py", case("tests.integration.test_db"), files=files, others=others)
+        self.assertEqual(self.judge(case("src.shop.tests.CartTest"), files=files, others=others)[0], 0)
 
     def test_a_suite_names_only_the_tests_inside_it(self):
         page = self.files[2:]
