@@ -21,15 +21,16 @@ deny() {
 }
 
 payload=$(cat)
-# 값싼 선별이다. 실제로 실행하는 명령인지는 아래에서 가린다.
-case "$payload" in *'gh pr '*|*'glab mr '*) ;; *) exit 0 ;; esac
+# 값싼 선별이다. 실제로 실행하는 명령인지는 아래에서 가린다. 저장소를 가리키는 -R 은 pr 앞에도 온다.
+case "$payload" in *'gh pr '*|*'gh '*' pr '*|*'glab mr '*|*'glab '*' mr '*) ;; *) exit 0 ;; esac
 
 separator=$(printf '\037')
 requests=$(printf '%s' "$payload" | python3 "$(dirname "$0")/merge-request-commands.py" 2>/dev/null) || {
   # python3 가 없거나 명령을 읽지 못했다. 한 명령만 글자로 찾고, 본문 파일을 모르면 통과시키지 않는다.
   command_text=$(printf '%s' "$payload" | sed -nE 's/.*"command"[[:space:]]*:[[:space:]]*"(.*)".*/\1/p')
+  repo='(-R +[^ ]+ +)?'
   verb=$(printf '%s' "$command_text" | sed -nE \
-    's/^(.*([;&|(]|\\n))?[[:space:]]*(gh +pr +(create|new|edit)|glab +mr +(create|new|update))([^a-z].*)?$/\3/p')
+    "s/^(.*([;&|(]|\\\\n))?[[:space:]]*(gh +${repo}pr +$repo(create|new|edit)|glab +${repo}mr +$repo(create|new|update))([^a-z].*)?$/\\3/p")
   [ -n "$verb" ] || exit 0
   case "$verb" in *edit|*update) action=edit ;; *) action=create ;; esac
   directory=$(printf '%s' "$payload" | sed -nE 's/.*"cwd"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p')
@@ -41,7 +42,11 @@ requests=$(printf '%s' "$payload" | python3 "$(dirname "$0")/merge-request-comma
     :*) ;;
     *) body="$directory/$body" ;;
   esac
-  requests="${verb%% *}$separator$action$separator$directory$separator$body$separator"
+  title=$(printf '%s' "$command_text" \
+    | sed -nE "s/.*(--title[ =]|-t )(\\\\\"([^\"\\\\]*)\\\\\"|'([^']*)').*/\\3\\4/p")
+  # 읽지 못한 title 은 셸이 계산하는 title 과 같이 다룬다.
+  case "$title:$command_text" in :*' --title'*|:*' -t '*) title='$(' ;; esac
+  requests="${verb%% *}$separator$action$separator$directory$separator$body$separator$title"
 }
 
 # 요청마다 그 저장소가 잠근 revision 이 판정한다. 세션이 열린 저장소의 것이 아니다.
@@ -66,14 +71,14 @@ while IFS=$separator read -r tool action directory body title; do
   [ "$action:$body:$title" != edit:: ] || continue
   case "$action:$body" in
     create:)
-      deny "engsys: opening a merge request with $tool needs $form. The body follows packages/vcs-gov/commit-contract.yaml, and the gate must read it before the request is opened." ;;
+      deny "engsys: opening a merge request with $tool needs --title and $form. The body follows packages/vcs-gov/commit-contract.yaml, and the gate must read it before the request is opened." ;;
     *:inline)
       deny "engsys: pass the merge request body as $form, not inline $inline. The gate can only judge a body it can read." ;;
     *:pending)
       deny 'engsys: an earlier part of this command may change the body file, and the gate reads that file before the command runs. Open the request in a command of its own.' ;;
   esac
   case "$title" in *'$('*)
-    deny 'engsys: the shell computes this title when the command runs, so the gate cannot read it. Write the title out.' ;;
+    deny 'engsys: the gate cannot read this title before the command runs. Write it out in one pair of quotes.' ;;
   esac
   [ -z "$body" ] || [ -f "$body" ] || deny "engsys: the body file does not exist: $body"
 
@@ -88,6 +93,9 @@ while IFS=$separator read -r tool action directory body title; do
       exit 0 ;;
     *) deny "$output" ;;
   esac
+  # --fill 은 커밋이나 branch 이름을 title 로 쓴다.
+  [ "$action:$title" != create: ] \
+    || deny "engsys: write the title with --title. Without it $tool takes one from the commits or the branch name, and nothing judges that."
 done <<REQUESTS
 $requests
 REQUESTS

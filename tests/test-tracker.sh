@@ -3,6 +3,7 @@
 # 표준은 언제 등록하고 무엇을 반드시 적고 무엇으로 닫는지를 갖는다. 어느 도구에 어떤 권한으로
 # 쓸지는 프로젝트가 선언한다. 표준은 tracker 이름도 label 이름도 갖지 않는다.
 set -eu
+export ENGSYS_USE_CHECKOUT=1
 system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 temporary=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$temporary"' 0
@@ -77,18 +78,25 @@ EOF
 }
 
 # 남은 것이 없다고 쓰는 본문은 대상이 아니다.
-write_body '없음'
-check || fail 'a body without unresolved work must pass'
+for none in '없음' '- 남은 작업 없음.' '- 호환성 영향 없음. 후속 작업: **없음**' '추적할 항목이 없다'; do
+  write_body "$none"
+  check || fail "a body without unresolved work must pass: $none"
+done
 
 # 후속 작업을 적었는데 어디서 추적하는지 없으면 그 항목은 이 본문에서만 산다.
-write_body '- 후속 작업이 하나 남았다.'
-if check; then
-  fail 'unresolved work without a tracked item must be refused'
-fi
-grep -Fq '추적할 항목 링크가 없다' "$temporary/err" || fail 'the refusal did not name the reason'
+for left in '- 후속 작업이 하나 남았다.' '- 남은 문서는 다음에 고친다. 그 밖의 영향은 없음.' '- 시험이 없음을 확인해 후속 작업으로 남김' \
+    '- 남은 작업: C# client 이전' 'Follow-up: rotate the old keys'; do
+  write_body "$left"
+  if check; then
+    fail "unresolved work without a tracked item must be refused: $left"
+  fi
+  grep -Fq '추적할 항목 링크가 없다' "$temporary/err" || fail 'the refusal did not name the reason'
+done
 
 # 링크가 있으면 통과한다. 표준은 링크의 형식만 보고 항목의 내용은 보지 않는다.
-write_body '- 후속 작업은 group/thing/-/issues/12 에서 추적한다.'
-check || fail 'unresolved work with a tracked item must pass'
+for link in 'group/thing/-/issues/12' 'group/thing/-/work_items/12' '#12' '[KEY-12](https://team.example.com/browse/KEY-12)'; do
+  write_body "- 후속 작업은 $link 에서 추적한다."
+  check || fail "unresolved work with a tracked item must pass: $link"
+done
 
 printf 'ok unresolved items are declared by the project and linked by the standard\n'
