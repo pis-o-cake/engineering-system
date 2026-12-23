@@ -3,14 +3,17 @@ type: adr
 id: 0019
 status: accepted
 date: 2026-09-09
+superseded-in-part-by: 0027
 ---
 
 # 0019. A check that could not run is treated as a failure
 
 The push gate and lock-based execution do not pass content that was not checked. This decision
 changes the ref skipping and checkout fallback of
-[ADR 0013](0013-the-push-gate-judges-the-commit-it-sends.md), and complements the execution pinning
-of [ADR 0012](0012-project-commands-run-at-the-locked-revision.md).
+[ADR 0013](0013-the-push-gate-judges-the-commit-it-sends.md), the checkout fallback and the
+uncommitted changes of [ADR 0012](0012-project-commands-run-at-the-locked-revision.md), and the
+warning that let a push through without `engsys` in
+[ADR 0008](0008-init-detects-declarations-and-seeds-the-project-gate.md).
 
 ## Decision
 

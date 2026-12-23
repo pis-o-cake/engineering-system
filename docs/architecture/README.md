@@ -2,7 +2,7 @@
 type: current-architecture
 status: active
 scope: engineering-system
-last-reviewed: 2026-12-22
+last-reviewed: 2026-12-23
 ---
 
 # Current architecture
@@ -35,6 +35,7 @@ revision, so every clone gets the same result
 - `lib/project.rules`, `lib/lock.rules` — every key a contract or a lock may hold and the values it
   takes. `lib/contract-rules.awk` applies them
   ([ADR 0028](../adr/0028-one-reader-and-one-list-of-keys.md)).
+- `lib/markdown.sh` — tells the checkers which lines of a Markdown file are inside a code block.
 - `lib/tests.sh` — checks the groups of the `tests` block and runs them. `lib/test-files.awk` finds the
   group of every test file, and `lib/test-report.awk` judges a JUnit report against the files it has to
   cover ([ADR 0029](../adr/0029-every-test-file-names-what-runs-it.md)).
@@ -46,9 +47,10 @@ revision, so every clone gets the same result
   messages, branch names, merge requests and tracker settings. `merge-request-commands.py` finds the
   requests a shell command would open. Where python3 is missing, the hook looks for one request by
   text.
-- `templates/project` — the hooks, the Claude Code settings and rule, and the request templates that
-  a project copies and then owns. The hooks only call `engsys`, so no rule in them can become
-  outdated.
+- `templates/project` — the hooks and the Claude Code settings and rule that `init --hooks` copies and
+  the project then owns. The hooks only call `engsys`, so no rule in them can become outdated. When
+  `engsys` is not on PATH, the Claude Code hook reads the revision from the lock itself and looks for
+  it in the cache. The request templates next to them are copied by hand.
 - `install.sh` — puts `engsys` on the developer's PATH and registers this clone's Git hooks.
 
 ## Flows and execution paths
@@ -61,6 +63,9 @@ engsys <any command except init, setup, doctor, upgrade, shellenv> --project P
   → fail if the revision cannot be fetched or the cached copy was changed
 ```
 
+Without `--project`, every command except `init` and `setup` looks for the contract in the current
+directory and then above it, up to the top of the repository.
+
 This repository has no lock and judges itself with its working tree. `ENGSYS_USE_CHECKOUT=1` does the
 same for another project while engsys is being changed.
 
@@ -68,7 +73,8 @@ same for another project while engsys is being changed.
 engsys check
   → contract: every line is read, and every key and value follows lib/project.rules
   → leftovers of earlier revisions in .engsys/
-  → files a clone needs: Git neither ignores them nor gives them CRLF line endings
+  → files a clone needs, among them the rule for Claude Code: Git neither ignores them nor gives them
+    CRLF line endings
   → tests: every test file it recognises is in a group, every path names one, every report belongs to
     one group and is ignored by Git, every CI job is defined
   → branch settings: the roles the model needs, and names that agree with each other
@@ -91,11 +97,11 @@ engsys verify --group <name>
 
 engsys verify --push            called by the pre-push hook with Git's refs on stdin
   → the name of every branch the push writes
-  → the last commit of each ref: the working tree must equal it, then engsys verify
+  → the last commit of each ref: the whole working tree must equal it, before and after engsys verify
 ```
 
 `commands.verify`, the commands of test groups and the generated document commands accept `-macos`,
-`-linux` and `-windows` variants. engsys picks one with `uname` and prints the key it ran
+`-linux` and `-windows` variants. engsys picks one with `uname` and prints the command before it runs
 ([ADR 0020](../adr/0020-platform-splits-belong-to-the-project.md)).
 
 ```text
@@ -109,13 +115,20 @@ engsys upgrade [--apply]
 | Target | Where it is stopped | Command |
 |---|---|---|
 | Commit message | `commit-msg` hook | `engsys vcs check-message` |
-| Contract, documents, project commands, branch name | `pre-push` hook and the project's CI | `engsys verify` |
+| Branch name | `pre-push` hook | `engsys verify --push` |
+| Contract, documents, tests, project commands | `pre-push` hook and the project's CI | `engsys verify` |
 | Merge request title and body | Claude Code hook in `.claude/settings.json` | `engsys vcs merge-request-hook` |
 | Whether these hooks work | On demand | `engsys doctor` |
 
-A person can skip a Git hook, and a merge request opened in a browser or through the API passes no
-hook. A project that needs certainty runs `engsys verify` in its CI. This repository has no CI, so a
-pass here is a result from the developer's machine.
+A person can skip a Git hook, and Git runs none in a clone that has not registered them. A push does
+not judge the messages of its commits again. A merge request opened in a terminal, in a browser,
+through the API or by a script that calls `gh` passes no hook. A project that needs certainty runs
+`engsys verify` in its CI, which judges neither commit messages nor branch names. This repository has
+no CI, so a pass here is a result from the developer's machine.
+
+Git and Claude Code run only the hooks at the top of a repository. `setup` and `init --hooks`
+therefore refuse a project below it. `check` and `verify` judge such a project when something else
+calls them.
 
 `doctor` gives the commit hook and the Claude Code hook an input they must reject. It reports a hook
 that lets the input through as a failure, even when the settings declare it. `check` tests the Claude
@@ -127,7 +140,8 @@ A project assigns types to paths in `documentation.authoring`. It lists paths ou
 `exempt` and paths whose sections are not checked yet in `deferred`. For each assigned document,
 `engsys docs check` compares the declared type, the status, the required metadata, the files the
 metadata refers to, the introductory paragraph and the required sections. Records in a type's
-`frozen-status` need the sections but not their order. HTML documents declare the metadata with
+`frozen-status` need the sections but not their order. A reference is a path from the document or
+from the top of the project, one or a list of them; a value with a space in it is read as prose. HTML documents declare the metadata with
 `<meta name="doc-*">` ([ADR 0006](../adr/0006-document-type-contract-in-posix-sh.md)).
 
 The command prints how many documents are deferred, exempt and unassigned next to the findings, so
@@ -147,8 +161,9 @@ and the reviewer of the change.
 - `verify` proves that tests ran only for groups with a `report`. For a `ci-job` it knows only that the
   job is defined. A project without a `tests` block proves nothing about its test files, and `doctor`
   says how many it recognises. A test file with another name goes unnoticed until a path names it.
-- The release channel is `origin/main`. A lock on a revision that is not there cannot be fetched by a
-  teammate, and `doctor` warns about it
+- The release channel is `origin/main`. A teammate can fetch a revision that is not there only while
+  another branch on the server holds it, and `doctor` warns about it. `doctor` compares with
+  `origin/main` as the clone last fetched it and never fetches
   ([ADR 0007](../adr/0007-one-command-activation-and-main-as-release-channel.md)).
 - The standard holds no branch, tracker or label names. The project declares them
   ([ADR 0017](../adr/0017-the-standard-holds-no-branch-names.md),

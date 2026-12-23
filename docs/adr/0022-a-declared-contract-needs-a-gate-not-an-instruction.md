@@ -3,7 +3,7 @@ type: decision-record
 id: 0022
 status: accepted
 date: 2026-09-10
-superseded-in-part-by: 0025
+superseded-in-part-by: 0027
 ---
 
 # 0022. A declared contract needs a gate, not an instruction

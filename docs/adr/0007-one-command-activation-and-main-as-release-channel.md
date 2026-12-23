@@ -3,7 +3,6 @@ type: adr
 id: 0007
 status: accepted
 date: 2026-09-08
-superseded-in-part-by: 0023
 ---
 
 # 0007. Activation is a single install script, and the release channel is origin/main

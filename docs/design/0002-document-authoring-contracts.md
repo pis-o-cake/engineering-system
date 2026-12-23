@@ -1,10 +1,18 @@
 ---
 type: system-design
-status: draft
+status: superseded
 scope: docs-gov-document-authoring
+superseded-by: ../adr/0006-document-type-contract-in-posix-sh.md
 ---
 
 # Document Classification and Authoring Standard (Proposal)
+
+> Superseded. The types and the structure check became
+> [ADR 0006](../adr/0006-document-type-contract-in-posix-sh.md) and
+> [`document-types.yaml`](../../packages/docs-gov/document-types.yaml), which decide what applies. The
+> review receipts were removed by
+> [ADR 0027](../adr/0027-engsys-is-a-checker-and-nothing-else-ships-with-it.md). The text below is the
+> proposal as it was written.
 
 Documents are classified by the decision the reader must make and the work the reader must carry
 out. Each type defines its body order and required information, and authoring is complete only after

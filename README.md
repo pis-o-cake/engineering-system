@@ -17,8 +17,8 @@ works. The project also pins the `engsys` revision that judges it, so everyone g
 | `git push` | The contract, the branch name, the documents and the project's own verify command |
 | Claude Code opens or edits a merge request | Its title and body |
 
-No dependency is added to the project. It holds a contract, a lock and three short hooks that call
-`engsys`.
+No dependency is added to the project. It holds a contract, a lock, three short hooks that call
+`engsys` and a rule that tells Claude Code about the contract.
 
 ## Getting started
 
@@ -31,7 +31,7 @@ cd engineering-system
 ```
 
 `install.sh` adds one line to your shell profile that puts `engsys` on PATH, and registers the Git
-hooks of this clone. Deleting the line undoes it. Open a new terminal afterwards.
+hooks of this clone. Open a new terminal afterwards. Deleting the line takes `engsys` off PATH again.
 
 ### 2. Attach a project — once per project
 
@@ -40,11 +40,21 @@ cd /my/project
 engsys setup
 ```
 
-`setup` detects the verify command, the branches and the language of the commit messages, and shows
-the contract it would write. It also names the hooks in `.git/hooks` that would stop running. It asks
-before every change and ends with `engsys doctor`. `--yes` accepts every step. If it stops, it names
-the step, the next command and a file with the full output. Nothing is rolled back, so fix the cause
-and run it again.
+The project has to be the top folder of its repository, because Git runs no hook below it.
+
+`setup` detects the verify command, the branches and the language of the commit messages, gives a type
+to the documentation folders that are still empty, and shows the contract it would write. It also
+names the hooks in `.git/hooks` that would stop running. It asks before every change and ends with
+`engsys doctor`. `--yes` accepts every step. If it stops, it names the step, the next command and a
+file with the full output. Nothing is rolled back, so fix the cause and run it again.
+
+Two things stay with you:
+
+- A project that already has a `.claude/settings.json` keeps it. Add the hook from
+  [`templates/project/.claude/settings.json`](templates/project/.claude/settings.json) yourself;
+  `engsys check` fails until it works.
+- The merge request templates in [`templates/project`](templates/project) are not installed. Copy the
+  one for GitHub or GitLab if you want the form to open with the right headings.
 
 ### 3. Commit the files
 
@@ -73,16 +83,16 @@ hook an input they must reject, and names the command that fixes each problem it
 |---|---|
 | `engsys check` | Judges everything the contract declares, without running the project's own commands |
 | `engsys verify` | Runs `check`, then the commands the project declares, and judges the test reports they wrote |
-| `engsys verify --group unit` | Runs and judges one group of tests |
+| `engsys verify --group unit` | Runs the command of one group of tests, or `commands.verify` if it has none, and judges only that group |
 | `engsys verify --push` | Checks the names of the branches a push writes and verifies the last commit of each; the `pre-push` hook calls it |
 | `engsys doctor` | Reports whether the hooks and the locked revision work, and changes nothing |
 | `engsys upgrade` | Judges the project with your `engsys`; `--apply` then locks that revision |
 | `engsys docs new` | Creates a document with the metadata and headings of its type |
 | `engsys vcs base-branch` | Answers which branch new work starts from |
-| `engsys vcs check-merge-request` | Checks a merge request body before anyone opens it |
+| `engsys vcs check-merge-request` | Checks the title and body of a merge request before anyone opens it |
 
-Every command works on the current directory unless `--project` names another one. `engsys help`
-lists all options.
+`setup` and `init` work on the current directory. Every other command works on the project around it.
+`--project` names another one. `engsys help` lists all options.
 
 ## The contract
 
@@ -139,6 +149,13 @@ would look like one that passed.
 When a command differs by OS, such as a Python virtual environment, add `verify-macos`,
 `verify-linux` or `verify-windows` next to `verify`.
 
+| Under `vcs` | What it is for |
+|---|---|
+| `branch.naming` | A push that writes a branch with another name stops |
+| `branch.protected` | Names that `naming` does not have to list. Blocking a direct push to them is the job of the Git server |
+| `branch.prefixes` | `engsys vcs base-branch` answers the production branch for a name that starts with the `hotfix` prefix, and the first role for any other |
+| `merge-request` | Its presence turns the merge request check on. `target` names the branch for people and tools; no check compares a request with it |
+
 ### Tests
 
 A command can pass without opening a test file that it should run. `tests` therefore says for every
@@ -169,9 +186,14 @@ tests:
 | `not-automatic` | Nothing runs them, and why |
 
 `engsys check` finds Python, JavaScript and TypeScript tests by name and fails when one is in no
-group: `test_*.py`, `*_test.py`, `tests.py`, `*.test.ts`, `*-test.ts`, `*_test.ts` and `test.ts`, the
-same with `spec`, and every script in `__tests__/`. It does not notice a test with another name, such
-as `test/cart.js` or `check.bats`. Name those in `paths`, in any language:
+group:
+
+- Python: `test_*.py`, `*_test.py` and `tests.py`
+- JavaScript and TypeScript: `*.test.ts`, `*-test.ts`, `*_test.ts` and `test.ts`, the same with `spec`,
+  and every script in `__tests__/`
+
+It does not notice a test with another name, such as `test/cart.js` or `check.bats`. Name those in
+`paths`, in any language:
 
 | Path | Test files |
 |---|---|
@@ -197,7 +219,18 @@ declares its roles.
 
 A merge request body never enters Git, so no Git hook can check it. Claude Code runs the check before
 `gh pr` or `glab mr` opens or edits a request. The check reads the body from a file, which an earlier
-command must have written. A request opened in a browser or through the API is not checked.
+command must have written. A request opened in a terminal, in a browser or through the API is not
+checked.
+
+The title has the form of a commit header. The body has these four sections in this order, and nothing
+in it may read `Co-Authored-By` or `Generated with`:
+
+```markdown
+## 요약
+## 변경 사항
+## 검증
+## 영향 및 후속 작업
+```
 
 ```sh
 engsys vcs check-merge-request pr-body.md --title 'fix(api): Reject expired tokens'
@@ -205,8 +238,9 @@ gh pr create --title 'fix(api): Reject expired tokens' --body-file pr-body.md
 glab mr create -t 'fix(api): Reject expired tokens' -d "$(cat pr-body.md)"
 ```
 
-If the last section mentions remaining work, it needs a link to the item that tracks it. Only the
-form of the link is checked.
+If the last section mentions remaining work, it needs a link to the item that tracks it, such as `#12`.
+The commit contract lists the words that count as a mention and the forms of a link. Nothing checks
+that the item exists.
 
 ### Tracker
 
@@ -238,7 +272,8 @@ engsys docs new --type decision-record cache-strategy
 engsys docs check
 ```
 
-`docs new` leaves the sections empty, so the new document fails the check until someone writes it.
+`docs new` writes the question that the document has to answer and leaves its sections empty, so the
+new document fails the check until someone writes it.
 `docs check` also prints how many documents it did not look at. No command judges the writing; the
 [editorial criteria](packages/docs-gov/editorial.md) help its author and reviewer do that.
 
@@ -254,15 +289,19 @@ engsys upgrade --project /my/project            # checks the project, writes not
 engsys upgrade --project /my/project --apply    # writes the lock
 ```
 
-Run `engsys verify` afterwards and commit the lock. `engsys doctor` says when `origin/main` has a
-newer revision. It also warns when the lock names a revision that is not on `origin/main`, because
-teammates cannot fetch that one.
+Run `engsys verify` afterwards and commit the lock. `engsys doctor` compares the lock with `origin/main`
+as your clone last fetched it, and says when there is a newer revision. It also warns when the lock
+names a revision that is not on `origin/main`. Teammates can fetch such a revision only while a branch
+on GitHub still holds it.
 
-A Git hook can be skipped. To be certain, run the same check in CI:
+A Git hook can be skipped. To be certain of the contract, the documents and the tests, judge them
+again in CI. Commit messages and branch names are judged only by the hooks. With `--revision HEAD`, as
+in a push, the check also fails when a command changes a file or leaves one that Git does not ignore:
+it would then have judged something that is not in the commit.
 
 ```sh
 git clone --quiet https://github.com/pis-o-cake/engineering-system "$HOME/engineering-system"
-"$HOME/engineering-system/bin/engsys" verify
+"$HOME/engineering-system/bin/engsys" verify --revision HEAD
 ```
 
 ## Windows
