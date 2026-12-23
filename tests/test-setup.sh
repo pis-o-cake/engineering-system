@@ -40,6 +40,18 @@ fi
 grep -Fq '터미널이 없어 단계마다 물어볼 수 없다' "$temporary/out"
 [ ! -e "$project/.engsys" ]
 
+# 도움말을 물은 것은 실패가 아니다. 멈췄다고 하지 않고 기록도 남기지 않는다.
+rm -f "$temporary"/engsys-setup-*.log
+for option in --help -h; do
+  setup --yes "$option" </dev/null || { printf 'setup %s must succeed\n' "$option" >&2; exit 1; }
+  expect 'engsys setup [--project <directory>] [--yes]'
+  if grep -Fq '멈춘 곳' "$temporary/out" || ls "$temporary"/engsys-setup-*.log >/dev/null 2>&1; then
+    printf 'setup %s was treated as a run\n' "$option" >&2
+    exit 1
+  fi
+done
+[ ! -e "$project/.engsys" ]
+
 # --yes 는 모든 단계를 승인한다. 계약을 만들기 전에 먼저 보여 준다.
 setup --yes
 expect '[1] 전제 도구'
@@ -50,6 +62,7 @@ expect 'detected branch model: env-branch'
 expect 'Nothing was written'
 expect '[7] 최종 진단'
 expect '[8] 남은 것'
+expect '.gitattributes 를 commit 한다'
 [ -f "$project/.engsys/project.yaml" ]
 [ -x "$project/.githooks/commit-msg" ]
 [ "$(git -C "$project" config --get core.hooksPath)" = .githooks ]
@@ -81,6 +94,16 @@ setup --yes
 expect 'kept the existing .githooks/pre-push'
 warned_before 'core.hooksPath 를 등록'
 [ "$(git -C "$project" config --get core.hooksPath)" = .githooks ]
+
+# 채택이 이미 commit 된 clone 에서는 commit 하라고 하지 않는다.
+git -C "$project" add -A
+git -C "$project" -c user.email=t@t -c user.name=t commit -qm 'chore: 채택'
+setup --yes
+expect '[8] 남은 것'
+if grep -Fq '를 commit 한다' "$temporary/out"; then
+  printf 'setup asked for a commit when nothing was left to commit\n' >&2
+  exit 1
+fi
 
 # 시스템 저장소 자신을 대상으로 잡으면 무엇을 해야 하는지 알린다.
 if (cd "$system_root" && "$system_root/bin/engsys" setup --yes) \

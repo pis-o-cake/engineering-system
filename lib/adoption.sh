@@ -54,6 +54,10 @@ setup_ask() {
 # 실패하면 어디서 왜 멈췄는지와 다음에 무엇을 할지 남긴다. 한 줄만 찍고 끝나면 터미널을
 # 닫는 순간 사라지고, 무엇을 고쳐야 하는지도 알 수 없다.
 setup() {
+  # 도움말을 물은 것은 멈춘 것이 아니다. 아래의 기록과 멈춘 곳 안내를 거치지 않는다.
+  for setup_argument; do
+    case "$setup_argument" in -h|--help) usage; return 0 ;; esac
+  done
   setup_state=$(mktemp)
   setup_status=$(mktemp)
   setup_target=$(mktemp)
@@ -93,7 +97,6 @@ setup_body() {
     case "$1" in
       --project) require_value "$@"; project_dir=$2; setup_project_given=true; shift 2 ;;
       --yes) setup_yes=true; shift ;;
-      -h|--help) usage; exit 0 ;;
       *) die "unknown setup option: $1" ;;
     esac
   done
@@ -206,7 +209,9 @@ setup_body() {
   contract_has "$(read_contract "$project_dir/.engsys/project.yaml")" documentation.authoring \
     && setup_ok '문서 유형 배정이 선언돼 있다' \
     || setup_note '문서 유형 배정이 없다. 문서를 만들 때 documentation.authoring 에 경로를 배정한다'
-  setup_note '.engsys/, .githooks/, .claude/, .gitattributes 를 commit 한다. 그래야 팀원이 같은 계약을 받는다'
+  # 채택한 프로젝트를 clone 한 사람에게는 commit 할 것이 없다.
+  [ -z "$(git -C "$project_dir" status --porcelain -- .engsys .githooks .claude .gitattributes)" ] \
+    || setup_note '.engsys/, .githooks/, .claude/, .gitattributes 를 commit 한다. 그래야 팀원이 같은 계약을 받는다'
   setup_note '팀원은 각자 install.sh 를 돌리고 이 프로젝트에서 engsys setup 을 실행한다'
   printf '\n%s\n' '상태는 언제든 engsys doctor 로 다시 본다.'
 }
