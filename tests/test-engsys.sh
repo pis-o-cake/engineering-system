@@ -71,6 +71,27 @@ rejects 'a retired directory' 'engsys no longer reads .engsys/reviews; delete it
 rmdir "$project/.engsys/reviews"
 engsys check >/dev/null
 
+# 하위 디렉토리에서 불러도 그 프로젝트의 계약으로 판정한다. 계약을 찾지 못하면 어긴 것도 통과한다.
+mkdir -p "$project/backend/app" "$project/inner"
+printf "vcs:\n  commit:\n    subject-language: 'ko'\n  merge-request:\n    target: 'main'\n" >>"$contract"
+mv "$project/.claude/settings.json" "$temporary/settings"
+cp "$system_root/templates/project/.claude/settings.json" "$project/.claude/settings.json"
+printf '## 배경\n\nx\n' >"$project/backend/app/body.md"
+below() { (cd "$project/$1" && shift && "$system_root/bin/engsys" "$@") >"$temporary/out" 2>&1; }
+for refused in 'vcs check-merge-request body.md' 'vcs check-message body.md'; do
+  # shellcheck disable=SC2086
+  if below backend/app $refused; then fail "a call from a subdirectory passed: $refused"; fi
+done
+below backend/app check || { cat "$temporary/out" >&2; fail 'check from a subdirectory failed'; }
+grep -Fxq "engsys check passed: $project" "$temporary/out" || fail 'check did not judge the project above'
+# 다른 저장소의 계약을 대신 쓰지 않고, 인자로 받은 프로젝트는 그대로 쓴다.
+git -C "$project/inner" init -q
+if below inner check; then fail 'a repository without a contract used the one around it'; fi
+if below backend/app check --project .; then fail 'the project given as an argument was replaced'; fi
+rm -r "$project/inner"
+cp "$temporary/contract" "$contract"
+mv "$temporary/settings" "$project/.claude/settings.json"
+
 # lock 은 이 형식과 revision 이 있어야 lock 이다.
 lock="$project/.engsys/lock.yaml"
 cp "$lock" "$temporary/lock"
