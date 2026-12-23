@@ -3,6 +3,7 @@
 # 뼈대는 유형·번호·metadata·필수 절 제목을 대신 채운다. 내용은 대신 쓰지 않으므로 그대로는
 # 구조 검사를 통과하지 않는다.
 set -eu
+export ENGSYS_USE_CHECKOUT=1
 system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 temporary=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$temporary"' 0
@@ -47,6 +48,27 @@ if "$system_root/bin/engsys" docs check --project "$project" \
 fi
 grep -Fq 'required section has no content' "$temporary/out"
 
+# 절을 요구하지 않는 유형도 같다. 유형의 질문만 남은 문서는 아직 아무도 쓰지 않은 것이다.
+reads() { "$system_root/bin/engsys" docs check --project "$project" --path "$1" >"$temporary/out" 2>&1; }
+cat >>"$project/.engsys/project.yaml" <<'EOF'
+      - path: 'docs/guides'
+        type: 'guide'
+      - path: 'docs/results'
+        type: 'verification-result'
+EOF
+new --type guide first-steps
+if reads docs/guides/first-steps.md; then
+  printf 'a guide that answers nothing must not pass\n' >&2
+  exit 1
+fi
+grep -Fq 'no leading summary before the first section' "$temporary/out"
+printf '\n저장소를 받고 setup 을 돌린다.\n' >>"$project/docs/guides/first-steps.md"
+reads docs/guides/first-steps.md || { cat "$temporary/out" >&2; exit 1; }
+# 채우지 않은 metadata 도 값이 아니다.
+new --type verification-result load --path docs/results
+if reads "$(cd "$project" && ls docs/results/*-load.md)"; then exit 1; fi
+grep -Fq 'missing, empty or still TODO: target' "$temporary/out"
+
 # 번호는 앞의 0 때문에 8진수로 읽히지 않는다.
 for slug in a b c d e f g h; do new --type decision-record "$slug"; done
 : >"$project/docs/adr/0009-manual.md"
@@ -57,12 +79,39 @@ grep -Fq 'Created docs/adr/0010-after-nine.md' "$temporary/out"
 new --type brief weekly-status
 grep -Eq "Created docs/reports/[0-9]{4}-[0-9]{2}-[0-9]{2}-weekly-status\.md" "$temporary/out"
 
+# 유형마다 뼈대의 제목이 그 유형의 검사를 만족한다. 채우기만 하면 통과해야 한다.
+types=$(sed -n '/^types:/,$s/^  \([a-z-]*\):$/\1/p' "$system_root/packages/docs-gov/document-types.yaml")
+[ "$(printf '%s\n' "$types" | wc -l)" -gt 10 ]
+cp "$project/.engsys/project.yaml" "$temporary/contract"
+printf 'x\n' >"$project/evidence"
+for type in $types; do
+  printf "      - path: 'every/%s'\n        type: '%s'\n" "$type" "$type" >>"$project/.engsys/project.yaml"
+done
+for type in $types; do
+  new --type "$type" --path "every/$type" filled
+  filled="every/$type/$(ls "$project/every/$type")"
+  awk '/^## / { print; print ""; print "적었다."; next } /^# / { print; print ""; print "답했다."; next }
+    { sub(/: TODO$/, ": evidence"); print }' "$project/$filled" >"$temporary/filled" && cp "$temporary/filled" "$project/$filled"
+  reads "$filled" || { cat "$temporary/out" >&2; exit 1; }
+done
+rm -r "$project/every" "$project/evidence"
+cp "$temporary/contract" "$project/.engsys/project.yaml"
+
+# 파일 하나에 배정한 유형은 새 문서의 자리를 정하지 않는다. README.md 라는 디렉토리를 만들지 않는다.
+sed "s|path: 'docs/guides'|path: 'README.md'|" "$temporary/contract" >"$project/.engsys/project.yaml"
+if new --type guide second-steps; then printf 'a file became a directory\n' >&2; exit 1; fi
+grep -Fq 'no directory is assigned to guide' "$temporary/err"
+if new --type guide --path docs/start.md second-steps; then exit 1; fi
+grep -Fq 'takes the directory of the new document' "$temporary/err"
+[ ! -e "$project/README.md" ] && [ ! -e "$project/docs/start.md" ]
+cp "$temporary/contract" "$project/.engsys/project.yaml"
+
 # 배정이 없는 유형은 경로를 요구한다.
 if new --type runbook deploy; then
   printf 'a type without an assignment needs an explicit path\n' >&2
   exit 1
 fi
-grep -Fq 'no path is assigned to runbook' "$temporary/err"
+grep -Fq 'no directory is assigned to runbook' "$temporary/err"
 new --type runbook --path docs deploy
 grep -Fq 'Created docs/deploy.md' "$temporary/out"
 grep -Fxq '## 실행 전 확인' "$project/docs/deploy.md"

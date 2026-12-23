@@ -2,6 +2,7 @@
 
 # 구조 검사가 실제 누락을 잡는지 확인한다. 문체는 판정 대상이 아니다.
 set -eu
+export ENGSYS_USE_CHECKOUT=1
 system_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 temporary=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$temporary"' 0
@@ -99,7 +100,7 @@ done
 # 필수 metadata 가 비면 실패한다.
 sed '/^observed:/d' "$report" >"$report.tmp" && mv "$report.tmp" "$report"
 reject
-grep -Fq 'required metadata field is missing or empty: observed' "$temporary/result"
+grep -Fq 'required metadata field is missing, empty or still TODO: observed' "$temporary/result"
 write_report archived "$complete_body"
 
 # 알 수 없는 status 와 type 은 실패한다.
@@ -124,11 +125,88 @@ reject
 grep -Fq 'source points at a missing target' "$temporary/result"
 write_report archived "$complete_body"
 
+# 경로는 문서나 프로젝트에서 본 것이고, 따옴표와 주석과 #anchor 는 경로가 아니다. 목록과 쉼표로 나눈 값은 하나씩
+# 본다. 빈칸이 든 값은 경로가 아니라 설명이다.
+printf 'x\n' >"$project/Makefile"
+with_source() {
+  write_report archived "$complete_body"
+  source_line=$1 awk '{ print } /^observed:/ { print ENVIRON["source_line"] }' "$report" >"$report.tmp" \
+    && mv "$report.tmp" "$report"
+}
+nl='
+'
+for source in 'source: Makefile' 'source: ../generated.md' 'source: "docs/generated.md" # 생성' "source: 'Makefile'" \
+    'source: Makefile # 기준' 'source: docs/generated.md#L10' 'source: "#결론"' "source:$nl  - Makefile$nl  - docs/generated.md" \
+    'source: [Makefile, "docs/generated.md"]' 'source: 고객 인터뷰, 9월' 'source: https://example.test/x'; do
+  with_source "$source"
+  accept
+done
+for source in 'source: missing.md # 기준' 'source: "missing.md"' "source:$nl  - Makefile$nl  - missing.md" \
+    "source:$nl- missing.md" 'source: [Makefile, missing.md]' 'source: Makefile, missing.md' 'source: missing.md#L10'; do
+  with_source "$source"
+  reject
+  grep -Fq 'source points at a missing target: missing.md' "$temporary/result"
+  [ "$(grep -c 'missing target' "$temporary/result")" = 1 ]
+done
+write_report archived "$complete_body"
+sed 's/^type: .*/type: "experiment-report"  # 유형/' "$report" >"$report.tmp" && mv "$report.tmp" "$report"
+accept
+write_report archived "$complete_body"
+
+# 코드 블록 안의 제목은 절이 아니고, 같은 줄에서 닫은 코드는 블록이 아니다. 긴 표시로 연 블록은 짧은 표시로 닫히지 않는다.
+write_report archived "$nl\`\`\`make check\`\`\` 로 확인한다.$nl$complete_body"
+accept
+write_report archived "$nl\`\`\`\`markdown$nl\`\`\`$nl$complete_body$nl\`\`\`\`"
+reject
+grep -Fq 'missing required section (method)' "$temporary/result"
+for fence in '```' '~~~' '   ```'; do
+  write_report archived "$nl$fence$nl- - -$nl$fence x$nl$complete_body$nl$fence"
+  reject
+  grep -Fq 'missing required section (method)' "$temporary/result"
+done
+write_report archived "$nl\`\`\`$nl~~~$nl$complete_body$nl\`\`\`"
+reject
+grep -Fq 'missing required section (method)' "$temporary/result"
+# 코드만 있는 절도 내용이 있는 절이다.
+write_report archived "$(printf '%s\n' "$complete_body" | sed "s/^빈 저장소에서 쟀다.*/\`\`\`\\
+sh bench.sh\\
+\`\`\`/")"
+accept
+grep -Fq 'sh bench.sh' "$report"
+write_report archived "$complete_body"
+
 # 도입 문단이 없으면 실패한다 — 첫 절 전에 결론을 적는다.
 printf -- '---\ntype: experiment-report\nstatus: archived\nobserved: 2026-02-01\n---\n\n# 제목\n%s' \
   "$complete_body" >"$report"
 reject
 grep -Fq 'no leading summary' "$temporary/result"
+write_report archived "$complete_body"
+
+# 동작을 적지 않으면 검사한다.
+(cd "$project" && "$system_root/bin/engsys" docs) >"$temporary/result" 2>&1 \
+  || { printf 'docs without an action did not check\n' >&2; cat "$temporary/result" >&2; exit 1; }
+grep -Fq '1 assigned documents, 0 findings' "$temporary/result"
+
+# 지우고 아직 stage 하지 않은 문서는 검사할 것이 없다. 다른 곳을 가리키는 link 는 문서가 아니다.
+git -C "$project" add -A
+mv "$report" "$temporary/report"
+accept
+grep -Fq '0 assigned documents, 0 findings' "$temporary/result"
+ln -s "$temporary/report" "$report"
+reject
+grep -Fq 'document must be a regular file' "$temporary/result"
+rm "$report"
+mv "$temporary/report" "$report"
+accept
+
+# Windows 가 CRLF 로 받은 문서도 같은 문서다. 빈 절도 빈 절로 읽는다.
+carriage() { awk '{ printf "%s\r\n", $0 }' "$1" >"$temporary/crlf" && cp "$temporary/crlf" "$1"; }
+carriage "$report"
+accept
+write_report archived "$(printf '%s\n' "$complete_body" | sed '/^10쪽당 8초다/d')"
+carriage "$report"
+reject
+grep -Fq 'required section has no content (conclusion)' "$temporary/result"
 write_report archived "$complete_body"
 
 # 유예 목록의 기존 문서는 절 검사를 받지 않되 metadata 는 검사한다.
@@ -138,7 +216,7 @@ accept
 grep -Fq '2 assigned documents, 0 findings' "$temporary/result"
 sed '/^observed:/d' "$legacy" >"$legacy.tmp" && mv "$legacy.tmp" "$legacy"
 reject
-grep -Fq '2026-01-01-legacy.md: required metadata field is missing or empty: observed' "$temporary/result"
+grep -Fq '2026-01-01-legacy.md: required metadata field is missing, empty or still TODO: observed' "$temporary/result"
 rm "$legacy"
 
 # 동결 기록은 절 순서를 강제하지 않고, 진행 중 문서는 강제한다.
@@ -195,7 +273,29 @@ accept
 grep -Fq '1 assigned documents' "$temporary/result"
 grep -Fq '유형 미배정: docs/loose.md' "$temporary/result"
 
-# --path 는 그 문서 하나만 본다. 배정 밖 경로와 없는 파일은 오류가 아니다.
+# 경로의 [lang] 은 글자 그대로다. 생성한 디렉토리 안의 문서는 모두 생성한 문서다.
+cp "$project/.engsys/project.yaml" "$temporary/contract"
+sed "s|^  authoring:|    - output: 'docs/reports/api'\\
+      command: 'true'\\
+&|; s|^    assign:|&\\
+      - path: 'docs/[lang]'\\
+        type: 'guide'\\
+      - path: 'docs/[id]-*.md'\\
+        type: 'guide'|" "$temporary/contract" >"$project/.engsys/project.yaml"
+mkdir -p "$project/docs/[lang]" "$project/docs/l" "$project/docs/reports/api"
+for name in 'docs/[lang]/start.md' 'docs/[id]-one.md' 'docs/l/start.md' 'docs/reports/api/index.md'; do
+  printf '# 유형 없음\n' >"$project/$name"
+done
+reject
+for name in 'docs/[lang]/start.md' 'docs/[id]-one.md'; do
+  grep -Fq "$name: no declared document type" "$temporary/result"
+done
+[ "$(grep -c 'no declared document type' "$temporary/result")" = 2 ]
+grep -Fq '유형 미배정: docs/l/start.md' "$temporary/result"
+rm -r "$project/docs/[lang]" "$project/docs/l" "$project/docs/[id]-one.md" "$project/docs/reports/api"
+cp "$temporary/contract" "$project/.engsys/project.yaml"
+
+# --path 는 그 문서 하나만 본다. 배정 밖 경로는 오류가 아니지만, 없는 파일을 통과시키지 않는다.
 one() { "$system_root/bin/engsys" docs check --project "$project" --path "$1" >"$temporary/result" 2>&1; }
 write_report archived ''
 if one docs/reports/2026-02-01-latency.md; then
@@ -203,10 +303,20 @@ if one docs/reports/2026-02-01-latency.md; then
 fi
 grep -Fq 'missing required section (method)' "$temporary/result"
 one docs/loose.md
-one docs/reports/absent.md
+grep -Fq '유형 미배정: docs/loose.md' "$temporary/result"
+if one docs/reports/absent.md; then printf 'A document that does not exist passed\n' >&2; exit 1; fi
+grep -Fq "document does not exist: $project/docs/reports/absent.md" "$temporary/result"
+if one "$temporary/result"; then printf 'A document outside the project passed\n' >&2; exit 1; fi
+grep -Fq 'document is outside the project' "$temporary/result"
 write_report archived "$complete_body"
-one "$report"
-grep -Fq '1 assigned documents, 0 findings' "$temporary/result"
+for path in "$report" ./docs/reports/2026-02-01-latency.md docs/adr/../reports/2026-02-01-latency.md; do
+  one "$path"
+  grep -Fq '1 assigned documents, 0 findings' "$temporary/result"
+done
+# 프로젝트 안에서 부르면 그 자리에서 본 경로다.
+(cd "$project/docs/reports" && one 2026-02-01-latency.md && grep -Fq '1 assigned documents' "$temporary/result")
+(cd "$project/docs" && one loose.md && grep -Fq '유형 미배정: docs/loose.md' "$temporary/result")
+(cd "$project/docs" && one docs/loose.md && grep -Fq '유형 미배정: docs/loose.md' "$temporary/result")
 
 # alias 로 선언한 옛 유형 값도 받는다.
 sed 's/^type: experiment-report$/type: measurement-record/' "$report" >"$report.tmp" && mv "$report.tmp" "$report"
@@ -219,7 +329,7 @@ reject
 grep -Fq 'no declared document type' "$temporary/result"
 printf '<meta name="doc-type" content="brief">\n<meta name="doc-status" content="archived">\n<h1>진도 보고</h1>\n' >"$brief"
 reject
-grep -Fq 'required metadata field is missing or empty: reported' "$temporary/result"
+grep -Fq 'required metadata field is missing, empty or still TODO: reported' "$temporary/result"
 printf '<meta name="doc-type" content="brief">\n<meta name="doc-status" content="archived">\n<meta name="doc-reported" content="2026-02-02">\n<h1>진도 보고</h1>\n' >"$brief"
 reject
 grep -Fq 'missing required section (summary)' "$temporary/result"
@@ -235,6 +345,11 @@ cat >"$brief" <<'HTML'
 <p>응답시간이 기준의 2배여서 검수 일정에 영향을 준다.</p>
 HTML
 accept
+carriage "$brief"
+accept
+sed '/색인 기능은/d' "$brief" >"$temporary/brief" && cp "$temporary/brief" "$brief"
+reject
+grep -Fq 'required section has no content (summary)' "$temporary/result"
 
 # 배정 선언이 없으면 검사를 통과시키지 않고 오류로 끝낸다.
 mkdir -p "$temporary/bare"
