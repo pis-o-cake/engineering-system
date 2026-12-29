@@ -289,6 +289,11 @@ engsys upgrade --project /my/project            # checks the project, writes not
 engsys upgrade --project /my/project --apply    # writes the lock
 ```
 
+Each state of `main` that changes what `engsys` does has a version tag. `git tag -n` lists them and says
+what changed. The first number goes up when a project has to change its contract or its files, the second
+for a new check, key or command, and the third for corrections. The lock keeps the commit, because a tag
+can be moved.
+
 Run `engsys verify` afterwards and commit the lock. `engsys doctor` compares the lock with `origin/main`
 as your clone last fetched it, and says when there is a newer revision. It also warns when the lock
 names a revision that is not on `origin/main`. Teammates can fetch such a revision only while a branch
@@ -326,6 +331,14 @@ bin/engsys verify    # the contract of this repository, then the tests
 The `pre-push` hook runs the second command. There is no CI yet, so a pass is a result from the
 developer's machine. This repository judges itself with its own working tree. To try a change on
 another project, set `ENGSYS_USE_CHECKOUT=1`.
+
+After a merge that changes what `engsys` does, tag it ([ADR 0030](docs/adr/0030-versions-are-tags-on-main.md)):
+
+```sh
+git fetch origin
+git tag -a v1.2.3 origin/main -m 'What a project notices when it moves to this version'
+git push origin v1.2.3
+```
 
 - [Current architecture](docs/architecture/README.md) — how it works now
 - [Decision records](docs/adr) — why it changed

@@ -2,7 +2,7 @@
 type: current-architecture
 status: active
 scope: engineering-system
-last-reviewed: 2026-12-23
+last-reviewed: 2026-12-29
 ---
 
 # Current architecture
@@ -27,7 +27,8 @@ revision, so every clone gets the same result
   ([ADR 0001](../adr/0001-posix-sh-core-with-python-tooling.md)). It reads the contract, runs the
   checks and the project's own commands, and writes the contract (`init`) and the lock (`upgrade`).
 - `lib/release.sh` — reads and writes the lock, unpacks the locked revision into a cache and hands
-  the command to it.
+  the command to it. The cached copy is a repository of its own that holds only that commit, so the
+  developer's clone does not list it and can be moved.
 - `lib/adoption.sh` — `setup` and `doctor`, the two commands a person runs while adopting.
 - `lib/contract.awk` — the only reader of contract files: the project's, its lock and the ones in
   `packages`. It prints one line per declaration. A line it cannot read is an error. `lib/contract.sh`
@@ -98,6 +99,7 @@ engsys verify --group <name>
 engsys verify --push            called by the pre-push hook with Git's refs on stdin
   → the name of every branch the push writes
   → the last commit of each ref: the whole working tree must equal it, before and after engsys verify
+    a tag on a commit that a branch on the server already has sends only a name and is not judged
 ```
 
 `commands.verify`, the commands of test groups and the generated document commands accept `-macos`,
@@ -161,7 +163,8 @@ and the reviewer of the change.
 - `verify` proves that tests ran only for groups with a `report`. For a `ci-job` it knows only that the
   job is defined. A project without a `tests` block proves nothing about its test files, and `doctor`
   says how many it recognises. A test file with another name goes unnoticed until a path names it.
-- The release channel is `origin/main`. A teammate can fetch a revision that is not there only while
+- The release channel is `origin/main`, and its versions are tags
+  ([ADR 0030](../adr/0030-versions-are-tags-on-main.md)). A teammate can fetch a revision that is not there only while
   another branch on the server holds it, and `doctor` warns about it. `doctor` compares with
   `origin/main` as the clone last fetched it and never fetches
   ([ADR 0007](../adr/0007-one-command-activation-and-main-as-release-channel.md)).
