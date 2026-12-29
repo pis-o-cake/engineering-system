@@ -95,7 +95,8 @@ git -C "$system_root" checkout -q "$revision"
 if run added --project "$project"; then fail 'an unknown command succeeded'; fi
 grep -Fq 'unknown command: added' "$temporary/err" || fail 'the unknown command was not named'
 pin "$added"
-run added --project "$project"
+# 어느 branch 에도 없는 commit 이다. 예전 protocol 은 이런 commit 을 청하면 거절한다.
+(export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.version GIT_CONFIG_VALUE_0=0; run added --project "$project")
 grep -Fxq 'added command' "$temporary/out" || fail 'the locked revision did not get its own command'
 pin "$revision"
 
@@ -105,10 +106,13 @@ run vcs --help --project "$project"
 grep -Fq 'check-message <file>' "$temporary/out" || fail 'an edited checkout answered for the locked revision'
 cached="$temporary/cache/releases/$revision"
 [ -d "$cached" ] || fail 'the locked revision was not unpacked'
+# 개발자의 clone 은 꺼낸 자리를 모른다. worktree 로 등록하면 revision 마다 하나씩 그 목록에 쌓인다.
+only_the_clone() { [ "$(git -C "$system_root" worktree list | wc -l)" -eq 1 ] || fail "$1"; }
+only_the_clone 'the cache is listed among the worktrees of the clone'
 
-# cache 는 지워도 되는 파일이다. Git 이 그 자리를 아직 기억해도 다시 꺼낸다.
+# cache 는 지워도 되는 파일이다. 새 저장소의 hash 방식을 바꾼 Git 에서도 다시 꺼낸다.
 mv "$cached" "$temporary/removed"
-run vcs --help --project "$project" || fail 'a deleted cache was not unpacked again'
+(export GIT_DEFAULT_HASH=sha256; run vcs --help --project "$project") || fail 'a deleted cache was not unpacked again'
 grep -Fq 'check-message <file>' "$temporary/out" || fail 'the unpacked revision did not answer'
 
 # 손상된 cache 를 현재 checkout 으로 대체해 성공시키지 않는다.
@@ -120,37 +124,46 @@ git -C "$cached" checkout -q -- bin/engsys
 # 경로를 열지 못한 것과 담긴 revision 이 다른 것은 다른 문제다. 하나로 뭉치면 멀쩡한 cache 를
 # 지우라고 안내하게 되고, 실제 원인(환경이 경로를 가림)은 끝까지 보이지 않는다.
 mv "$cached/.git" "$temporary/cache-git"
-printf 'not a worktree link\n' >"$cached/.git"
+mkdir "$cached/.git"
 if run check --project "$project"; then fail 'an unreadable cache must fail the check'; fi
 grep -Fq 'could not read the cached revision' "$temporary/err" || fail 'the unreadable path was not reported'
 grep -Fq 'engsys unpacks it again when that directory is gone' "$temporary/err" || fail 'the way out is missing'
 if grep -Fq 'cached revision is invalid' "$temporary/err"; then
   fail 'an unreadable path must not be reported as a wrong revision'
 fi
-mv -f "$temporary/cache-git" "$cached/.git"
+rmdir "$cached/.git"
+mv "$temporary/cache-git" "$cached/.git"
+
+# 앞선 engsys 는 clone 의 worktree 로 꺼냈다. 남은 것은 목록에서 빼고 다시 꺼낸다. 그 clone 을 옮기거나 지운
+# 자리는 Git 이 열지 못한다. 아무도 고치지 않았으므로 막지 않는다.
+for source in this another; do
+  rm -rf "$cached"
+  git -C "$system_root" worktree add -q --detach "$cached" "$revision"
+  [ "$source" = this ] || printf 'gitdir: %s/gone/.git/worktrees/x\n' "$temporary" >"$cached/.git"
+  touch "$cached/linked"
+  run check --project "$project" || fail "a worktree of $source clone stopped every command"
+  [ ! -e "$cached/linked" ] || fail "a worktree of $source clone was kept"
+  [ "$source" = another ] || only_the_clone 'the earlier worktree is still registered'
+done
+git -C "$system_root" worktree prune
+
+# 꺼낸 것은 clone 에 기대지 않는다. clone 을 옮겨도 그대로 쓴다.
+touch "$cached/kept"
+mv "$system_root" "$system_root.moved"
+system_root="$system_root.moved"
+run check --project "$project" || fail 'every command stopped after the clone was moved'
+[ -e "$cached/kept" ] || fail 'a cached revision that works was unpacked again'
 git -C "$system_root" checkout -q -- bin/engsys
 
-# 표준의 clone 을 옮기거나 지우고 다시 받으면 풀어 둔 것이 없는 자리를 가리킨다. 아무도 고치지 않았으므로 다시
-# 꺼낸다. 그러지 않으면 모든 commit 과 push 가 막힌다.
-printf '\n# someone changed the checkout\n' >>"$system_root/bin/engsys"
-for way in moved cloned; do
-  run vcs --help --project "$project" || fail "the locked revision did not answer before the clone was $way"
-  # Git 의 설정에 따라 상대 경로로 이어 둘 수도 있다. 살아 있으면 그대로 쓴다.
-  kept=$(sed -n 's/^gitdir: //p' "$cached/.git")
-  printf 'gitdir: ../../..%s\n' "${kept#"$temporary"}" >"$cached/.git"
-  touch "$cached/kept"
-  run vcs --help --project "$project"
-  [ -e "$cached/kept" ] || fail 'a cached revision that works was unpacked again'
-  [ "$way" = moved ] || git clone -q "$system_root" "$temporary/second"
-  [ "$way" = cloned ] || cp -R "$system_root" "$temporary/second"
-  mv "$system_root" "$temporary/gone-$way"
-  mv "$temporary/second" "$system_root.$way"
-  system_root="$system_root.$way"
-  printf '\n# edited\n' >>"$system_root/bin/engsys"
-  run check --project "$project" || fail "every command stopped after the clone was $way"
-  [ ! -e "$cached/kept" ] || fail 'the old copy was kept'
-done
-git -C "$system_root" checkout -q -- bin/engsys
+# 꺼내다 만 자리를 남기지 않는다. 남으면 다음 실행이 그것을 고치라고 한다.
+pin "$earlier"
+rm -rf "$temporary/cache/releases/$earlier"
+mkdir "$temporary/broken-git"
+printf '#!/bin/sh\ncase " $* " in *" fetch "*) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" >"$temporary/broken-git/git"
+chmod +x "$temporary/broken-git/git"
+if (PATH="$temporary/broken-git:$PATH"; run check --project "$project"); then fail 'a revision that was not unpacked passed'; fi
+grep -Fq 'could not prepare cached revision' "$temporary/err" || fail 'the failed unpacking was not reported'
+[ ! -e "$temporary/cache/releases/$earlier" ] || fail 'a half unpacked revision was left behind'
 
 # lock 의 값은 디렉토리 이름이 된다. 다른 자리를 가리키는 값은 revision 이 아니다.
 for wrong in .. .git; do

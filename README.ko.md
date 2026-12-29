@@ -258,6 +258,9 @@ engsys upgrade --project /내/프로젝트 --apply    # lock 작성
 ```
 
 - 이후: `engsys verify` 실행, lock commit
+- 버전: `engsys`의 동작이 바뀐 `main`마다 tag 하나. 목록과 바뀐 점은 `git tag -n`으로 확인
+  - 첫째 자리: 프로젝트의 계약이나 파일을 고쳐야 통과. 둘째 자리: 검사·key·명령 추가. 셋째 자리: 결함 수정
+  - lock에는 commit을 기록. tag는 다른 commit으로 옮길 수 있기 때문
 - `engsys doctor` 안내: 내 clone이 마지막으로 받은 `origin/main`에 새 revision이 있을 때, lock의 revision이 `origin/main`에 없을 때(GitHub의 어느 branch에 남아 있는 동안만 팀원이 받을 수 있음)
 - Git hook은 건너뛰기 가능 → 계약·문서·시험을 확실히 하려면 CI에서 다시 판정. 커밋 메시지와 branch 이름은 hook만 검사
 - `--revision HEAD`: push와 같은 판정. 명령이 파일을 고치거나 Git이 무시하지 않는 파일을 남기면 실패(commit에 없는 내용을 판정한 것이므로)
@@ -284,4 +287,12 @@ bin/engsys verify    # 이 저장소의 계약 검사 후 시험
 
 - `pre-push` hook이 두 번째 명령 실행. CI 없음 → 통과는 개발자 컴퓨터에서 얻은 결과
 - 이 저장소의 판정 코드: 자기 working tree. 다른 프로젝트에서 시험할 때: `ENGSYS_USE_CHECKOUT=1`
+- `engsys`의 동작을 바꾼 병합 뒤: 버전 tag 추가 ([ADR 0030](docs/adr/0030-versions-are-tags-on-main.md))
+
+```sh
+git fetch origin
+git tag -a v1.2.3 origin/main -m '이 버전으로 올린 프로젝트가 겪는 변화'
+git push origin v1.2.3
+```
+
 - [현재 구조](docs/architecture/README.md) · [결정 기록](docs/adr) · [초기 설계](docs/design/0001-foundation.md)

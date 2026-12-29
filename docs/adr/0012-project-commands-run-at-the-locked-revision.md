@@ -16,6 +16,8 @@ and every other command ran from the checkout of the developer who invoked it.
 
 - `check`, `sync`, `verify`, `docs`, `review` and `vcs` hand execution over to the target project's
   lock revision. The worktree for that revision reuses the cache that `engsys claude` already used.
+  Since 2026-12-29 the cached copy is a repository of its own. A worktree stayed in the list of the
+  developer's clone for every revision it had unpacked.
 - Four commands are not handed over. `init` has no lock yet; `upgrade` changes the lock, so the new
   code has to run; `doctor` diagnoses the version difference itself; and `claude` already uses the lock.
 - If the lock revision equals the commit of the current checkout, execution is not handed over.

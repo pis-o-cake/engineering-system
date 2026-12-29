@@ -34,7 +34,7 @@ vcs:
       - 'auth'
 CONTRACT
 
-# checkout 이 lock 과 어긋난 상태를 만든다. 이때만 cache worktree 를 꺼내 쓰는 경로를 탄다.
+# checkout 이 lock 과 어긋난 상태를 만든다. 이때만 cache 에 꺼내 쓰는 경로를 탄다.
 printf '\n# working tree drift\n' >>"$system_root/README.md"
 ENGSYS_CACHE_DIR="$temporary/cache"
 export ENGSYS_CACHE_DIR
@@ -48,7 +48,7 @@ export PATH
 commit() { (cd "$project" && git add -A && git commit -q --allow-empty -m "$1") >"$temporary/out" 2>&1; }
 
 # git 은 hook 에 GIT_INDEX_FILE 을 상대 경로로 넘긴다. engsys 가 그걸 지우지 않으면 자기
-# cache worktree 를 호출자의 index 로 읽어 죽는다.
+# cache 를 호출자의 index 로 읽어 죽는다.
 if commit 'bad message with no type'; then fail 'a message that violates the contract was committed'; fi
 grep -Fq '형식이 아니다' "$temporary/out" || fail 'the gate rejected for the wrong reason'
 commit 'feat(auth): 로그인 게이트 추가' || fail 'a conforming message was rejected'
