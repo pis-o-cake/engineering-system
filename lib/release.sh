@@ -58,9 +58,9 @@ locked_release() {
   fi
 
   cache_dir="$(cache_root)/releases/$revision"
-  # 이 자리를 만든 clone 을 옮기거나 지우면 Git 이 열지 못한다. 누가 고친 것이 아니므로 다시 꺼낸다.
-  cached_from=$(sed -n 's/^gitdir: //p' "$cache_dir/.git" 2>/dev/null || :)
-  [ -z "$cached_from" ] || (cd "$cache_dir" && [ -e "$cached_from" ]) || rm -rf "$cache_dir"
+  # 예전에는 clone 의 worktree 로 꺼냈다. 그 목록에 쌓이고, clone 을 옮기거나 지우면 열리지 않는다. 다시 꺼낸다.
+  [ ! -f "$cache_dir/.git" ] || git -C "$system_root" worktree remove --force "$cache_dir" 2>/dev/null \
+    || rm -rf "$cache_dir"
   if [ -d "$cache_dir" ]; then
     # 경로를 열지 못한 것과 담긴 revision 이 다른 것은 다른 문제다. 하나로 뭉치면 멀쩡한
     # cache 를 고치라고 안내하게 되고, 실제 원인(환경이 경로를 가림)은 끝까지 안 보인다.
@@ -79,10 +79,15 @@ locked_release() {
   fi
   git -C "$system_root" cat-file -e "$revision^{commit}" 2>/dev/null \
     || die "locked revision is unavailable from origin: $revision"
-  mkdir -p "$(cache_root)/releases"
-  # cache 를 지워도 Git 은 그 자리를 등록해 둔다. --force 는 없어진 자리를 다시 쓰게 한다.
-  git -C "$system_root" worktree add --quiet --force --detach "$cache_dir" "$revision" \
-    || die "could not prepare cached revision: $revision"
+  # 그 commit 하나만 담은 별도 저장소로 꺼낸다. 어느 branch 에도 없는 commit 이 잠겨 있을 수 있어 hash 로 청한다.
+  # 새 저장소의 hash 방식은 Git 의 설정과 버전에 따라 다르다. 표준의 저장소와 같아야 받을 수 있다.
+  if ! { GIT_DEFAULT_HASH=sha1 git init --quiet --template= "$cache_dir" \
+      && git -C "$cache_dir" fetch --quiet --depth 1 --no-tags \
+        --upload-pack 'git -c uploadpack.allowAnySHA1InWant=true upload-pack' "$system_root" "$revision" \
+      && git -C "$cache_dir" checkout --quiet --detach FETCH_HEAD; }; then
+    rm -rf "$cache_dir"
+    die "could not prepare cached revision: $revision"
+  fi
   printf '%s\n' "$cache_dir"
 }
 
