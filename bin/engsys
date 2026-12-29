@@ -547,6 +547,15 @@ check() {
   printf '%s\n' "engsys check passed: $project_dir"
 }
 
+# 서버의 branch 에 이미 있는 commit 에 붙인 tag 다. 새로 가는 것은 이름뿐이라 판정할 내용이 없다. 판정하려 들면
+# 지난 commit 에 tag 를 붙일 때마다 그 commit 을 checkout 해야 한다.
+#   is_tag_on_known_commit <프로젝트> <보내는 object> <받을 쪽의 이름>
+is_tag_on_known_commit() {
+  case "$3" in refs/tags/*) ;; *) return 1 ;; esac
+  [ -n "$(git -C "$1" for-each-ref --count=1 --contains "$2^{commit}" refs/remotes 2>/dev/null)" ] || return 1
+  printf '%s\n' "engsys: ${3#refs/tags/} is a tag on a commit the server already has, so nothing was checked" >&2
+}
+
 # git 이 pre-push hook 에 주는 ref 목록에서 받을 쪽의 branch 이름과 그 끝의 commit 을 본다. 이름은 지금
 # checkout 한 branch 가 아니라 받을 쪽의 것이다. 둘은 다를 수 있다. 지우는 ref 는 볼 commit 이 없다. 설명이
 # 달린 tag 는 자기 object 를 보내지만 볼 것은 그 commit 이라, branch 와 함께 보내도 한 번만 본다.
@@ -561,7 +570,8 @@ verify_push() {
     vcs check-branch --project "$push_project" --branch "$push_branch"
   done
   for push_commit in $(printf '%s\n' "$push_refs" | while read -r push_object push_name; do
-      git -C "$push_project" rev-parse --verify -q "$push_object^{commit}" || printf '%s\n' "$push_object"
+      is_tag_on_known_commit "$push_project" "$push_object" "$push_name" \
+        || git -C "$push_project" rev-parse --verify -q "$push_object^{commit}" || printf '%s\n' "$push_object"
     done | LC_ALL=C sort -u); do
     verify --project "$push_project" --revision "$push_commit"
   done

@@ -136,6 +136,30 @@ push "$head" "$(git -C "$project" rev-parse v0)"
 [ "$(grep -c 'Checking commit' "$temporary/out")" = 1 ] || {
   printf 'one commit was not checked exactly once\n' >&2; cat "$temporary/out" >&2; exit 1
 }
+
+# 서버의 branch 에 이미 있는 commit 의 tag 는 이름만 보낸다. checkout 하지 않은 commit 이어도 붙일 수 있어야 한다.
+earlier=$(git -C "$project" rev-parse HEAD~1)
+git -C "$project" tag -a -m 'earlier release' v-earlier "$earlier"
+annotated=$(git -C "$project" rev-parse v-earlier)
+if push_to refs/tags/v-earlier "$annotated"; then
+  printf 'a tag sent a commit the server does not have, and it was not judged\n' >&2; exit 1
+fi
+grep -Fq "the working tree is not $earlier" "$temporary/err"
+git -C "$project" update-ref refs/remotes/origin/main "$earlier"
+for tagged in "$annotated" "$earlier"; do
+  push_to refs/tags/v-earlier "$tagged"
+  grep -Fxq 'engsys: v-earlier is a tag on a commit the server already has, so nothing was checked' "$temporary/err"
+  if grep -Fq 'Checking commit' "$temporary/out"; then
+    printf 'a tag that sends only its name was judged\n' >&2; exit 1
+  fi
+done
+# branch 는 서버에 있는 commit 이어도 판정한다. 함께 보낸 tag 가 그 판정을 없애지도 않는다.
+if push_to refs/heads/x "$earlier"; then printf 'a branch was not judged\n' >&2; exit 1; fi
+printf 'refs/tags/v-earlier %s refs/tags/v-earlier 0\nrefs/heads/x %s refs/heads/x 0\n' "$annotated" "$head" \
+  | "$system_root/bin/engsys" verify --push --project "$project" >"$temporary/out" 2>"$temporary/err"
+grep -Fxq "Checking commit $head" "$temporary/out"
+git -C "$project" update-ref -d refs/remotes/origin/main
+
 # commit 이 아닌 것은 볼 수 없다. 말없이 지나가지 않는다.
 if push "$(git -C "$project" rev-parse 'HEAD^{tree}')"; then
   printf 'an object that is no commit was pushed\n' >&2; exit 1
